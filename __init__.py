@@ -208,6 +208,55 @@ def is_node_not_to_touch(
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
+# Defines to get the children list of frame nodes in a node tree
+def get_dict_list_children(
+    node_tree: bpy.types.NodeTree,
+) -> dict[bpy.types.Node, list[bpy.types.Node]]:
+    """Get a dictionary mapping each frame node to its child nodes."""
+
+    # Iterate through all nodes in the node tree
+    dict_children = {}
+    for node in node_tree.nodes:
+        if node.parent is None:
+            continue
+
+        if node.bl_idname == "NodeFrame":
+            if node not in dict_children:
+                dict_children[node] = []
+
+        if node.parent.bl_idname == "NodeFrame":
+            if node.parent not in dict_children:
+                dict_children[node.parent] = []
+
+            dict_children[node.parent].append(node)
+
+    # Return the dictionary mapping frame nodes to their child nodes
+    return dict_children
+
+
+# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
+def move_framenode(
+    framenode: bpy.types.Node,
+    node_tree: bpy.types.NodeTree,
+    delta_location: mathutils.Vector,
+) -> None:
+
+    if framenode.bl_idname != "NodeFrame":
+        return
+
+    dict_list_children = get_dict_list_children(node_tree)
+    list_children = dict_list_children.get(framenode, [])
+
+    for child in list_children:
+        if child.bl_idname == "NodeFrame":
+            move_framenode(child, node_tree, delta_location)
+
+        child.location_absolute += delta_location
+
+    framenode.location_absolute += delta_location
+
+
+# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Addon Preference
 
 
@@ -630,150 +679,179 @@ class NODE_OT_rightangled_set_node_width(BaseOperator):
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
-# Align Selected Nodes to the Left
-class NODE_OT_rightangled_align_left(BaseOperator):
-    """Aligns selected nodes to the left of the active node."""
+# Operator for aligning selected nodes relative to the active node
+class AlignNodePositionOperator(BaseOperator):
+    """Aligns selected nodes relative to the active node."""
 
-    bl_idname = "node.rightangled_align_left"
-    bl_label = "Align Left"
+    bl_idname = "node.rightangled_align_operator"
+    bl_label = "Align Nodes"
+
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
+
+        delta_location = target_node.location_absolute.copy()
+        delta_location -= node.location_absolute
+
+        node.location += delta_location
+
+    def separate_framenodes(
+        self,
+        list_nodes: list[bpy.types.Node],
+    ) -> tuple[list[bpy.types.Node], list[bpy.types.Node]]:
+        """Separates frame nodes."""
+
+        def get_ancestor_frammes(node: bpy.types.Node) -> list[bpy.types.Node]:
+            """Returns a list of ancestor frames of the node."""
+            current = node
+            ancestors = []
+            while current.parent is not None:
+                current = current.parent
+                if current.bl_idname == "NodeFrame":
+                    ancestors.append(current)
+            return ancestors
+
+        list_frame_nodes = []
+        list_non_frame_nodes = []
+
+        for node in list_nodes:
+            ancestors = get_ancestor_frammes(node)
+
+            # Skip if node is inside any of the selected frames
+            if any(ancestor in list_nodes for ancestor in ancestors):
+                continue
+
+            if node.bl_idname == "NodeFrame":
+                list_frame_nodes.append(node)
+            else:
+                list_non_frame_nodes.append(node)
+
+        return list_frame_nodes, list_non_frame_nodes
 
     def execute(
         self, context: bpy.types.Context
     ) -> set["rna_enums.OperatorReturnItems"]:
         """Align selected nodes to the left of the active node."""
 
-        if context.active_node is None or context.selected_nodes is None:
+        active_node = getattr(context, "active_node", None)
+        selected_nodes = getattr(context, "selected_nodes", [])
+
+        if active_node is None or len(selected_nodes) == 0:
             return {"CANCELLED"}
 
-        active_node = context.active_node
+        frame_nodes, non_frame_nodes = self.separate_framenodes(selected_nodes)
 
-        target_x = get_node_leftmost_x(active_node)
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
+        target_nodes = frame_nodes + non_frame_nodes
 
-            node.location_absolute.x = target_x
+        for node in target_nodes:
+            self.align_node(node, active_node)
 
         return {"FINISHED"}
+
+
+# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
+# Align Selected Nodes to the Left
+class NODE_OT_rightangled_align_left(AlignNodePositionOperator):
+    """Aligns selected nodes to the left of the active node."""
+
+    bl_idname = "node.rightangled_align_left"
+    bl_label = "Align Left"
+
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
+
+        delta_x = target_node.location_absolute.x - node.location_absolute.x
+        delta_location = mathutils.Vector((delta_x, 0))
+
+        node.location += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Align Selected Nodes to the Horizontal Center of the Active Node
-class NODE_OT_rightangled_align_center(BaseOperator):
-    """Aligns selected nodes to the horizontal center of
-    the active node."""
+class NODE_OT_rightangled_align_center(AlignNodePositionOperator):
+    """
+    Aligns selected nodes to the horizontal center of
+    the active node.
+    """
 
     bl_idname = "node.rightangled_align_center"
     bl_label = "Align Center"
 
-    def execute(
-        self, context: bpy.types.Context
-    ) -> set["rna_enums.OperatorReturnItems"]:
-        if context.active_node is None or context.selected_nodes is None:
-            return {"CANCELLED"}
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
 
-        active_node = context.active_node
+        delta_x = (
+            target_node.location_absolute.x
+            + get_node_width(target_node) / 2.0
+            - (node.location_absolute.x + get_node_width(node) / 2.0)
+        )
+        delta_location = mathutils.Vector((delta_x, 0))
 
-        node_width = get_node_width(active_node)
-        target_x = get_node_leftmost_x(active_node) + (node_width / 2)
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            nodetype = node.bl_idname
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            node_width = get_node_width(node)
-            node.location_absolute.x = target_x - (node_width / 2)
-
-        return {"FINISHED"}
+        node.location += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Align Selected Nodes to the Right of the Active Node
-class NODE_OT_rightangled_align_right(BaseOperator):
+class NODE_OT_rightangled_align_right(AlignNodePositionOperator):
     """Aligns selected nodes to the right of the active node."""
 
     bl_idname = "node.rightangled_align_right"
     bl_label = "Align Right"
 
-    def execute(
-        self, context: bpy.types.Context
-    ) -> set["rna_enums.OperatorReturnItems"]:
-        if context.active_node is None or context.selected_nodes is None:
-            return {"CANCELLED"}
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
 
-        active_node = context.active_node
+        delta_x = (
+            target_node.location_absolute.x
+            + get_node_width(target_node)
+            - (node.location_absolute.x + get_node_width(node))
+        )
+        delta_location = mathutils.Vector((delta_x, 0))
 
-        node_width = get_node_width(active_node)
-        target_x = get_node_rightmost_x(active_node)
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            nodetype = node.bl_idname
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            node_width = get_node_width(node)
-            node.location_absolute.x = target_x - node_width
-
-        return {"FINISHED"}
+        node.location += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Align Selected Nodes to the Top of the Active Node
-class NODE_OT_rightangled_align_top(BaseOperator):
+class NODE_OT_rightangled_align_top(AlignNodePositionOperator):
     """Aligns selected nodes to the top of the active node."""
 
     bl_idname = "node.rightangled_align_top"
     bl_label = "Align Top"
 
-    def execute(
-        self, context: bpy.types.Context
-    ) -> set["rna_enums.OperatorReturnItems"]:
-        if context.active_node is None or context.selected_nodes is None:
-            return {"CANCELLED"}
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
 
-        active_node = context.active_node
+        delta_y = target_node.location_absolute.y - node.location_absolute.y
+        delta_location = mathutils.Vector((0, delta_y))
 
-        target_y = get_node_top_y(active_node)
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            node.location_absolute.y = target_y
-
-        return {"FINISHED"}
+        node.location += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Align Selected Nodes to the Bottom of the Active Node
-class NODE_OT_rightangled_align_bottom(BaseOperator):
+class NODE_OT_rightangled_align_bottom(AlignNodePositionOperator):
     """Aligns selected nodes to the bottom of the active node."""
 
     bl_idname = "node.rightangled_align_bottom"
     bl_label = "Align Bottom"
 
-    def execute(
-        self, context: bpy.types.Context
-    ) -> set["rna_enums.OperatorReturnItems"]:
-        if context.active_node is None or context.selected_nodes is None:
-            return {"CANCELLED"}
+    def align_node(
+        self, node: bpy.types.Node, target_node: bpy.types.Node
+    ) -> None:
 
-        active_node = context.active_node
+        delta_y = (
+            target_node.location_absolute.y
+            - get_node_height(target_node)
+            - (node.location_absolute.y - get_node_height(node))
+        )
+        delta_location = mathutils.Vector((0, delta_y))
 
-        node_height = get_node_height(active_node)
-        target_y = get_node_bottom_y(active_node)
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
-
-            node_height = get_node_height(node)
-            node.location_absolute.y = target_y + node_height
-
-        return {"FINISHED"}
+        node.location += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
@@ -942,6 +1020,60 @@ class NODE_OT_rightangled_space_vertical(BaseOperator):
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
+# Draw Information Panel for Active Node
+class DrawInformation:
+    """Class for drawing information about the active node."""
+
+    @staticmethod
+    def draw(context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        active_node = context.active_node
+
+        # Panel Layout
+        if active_node is not None:
+            node_name = active_node.name
+
+            layout.label(text=node_name, icon="NODE")
+            layout.label(text="Location:")
+
+            nodetype = active_node.bl_idname
+            shrink = getattr(active_node, "shrink", False)
+
+            is_not_active_width = nodetype == "NodeReroute" or (
+                nodetype == "NodeFrame" and shrink is True
+            )
+            is_not_active_height = not (
+                nodetype == "NodeFrame" and shrink is not True
+            )
+
+            column = layout.column(align=True)
+
+            column.prop(active_node, "process_x", text="X")
+            column.prop(active_node, "process_y", text="Y")
+
+            layout.label(text="Dimensions:")
+
+            column = layout.column()
+            if is_not_active_width:
+                column.active = False
+            column.prop(active_node, "process_width", text="Width")
+
+            column = layout.column()
+            if is_not_active_height:
+                column.active = False
+            column.prop(active_node, "process_height", text="Height")
+
+            column = layout.column()
+            if nodetype != "NodeFrame":
+                column.active = False
+            column.prop(active_node, "process_shrink", text="Shrink")
+
+            layout.separator()
+
+        else:
+            layout.label(text="No active node found.", icon="NODE")
+
+
+# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Displays information about the active node in a popup dialog
 class NODE_OT_rightangled_show_active_info(BaseOperator):
     """Displays information about the active node."""
@@ -963,34 +1095,7 @@ class NODE_OT_rightangled_show_active_info(BaseOperator):
         if layout is None:
             return
 
-        active_node = context.active_node
-
-        if active_node is not None:
-            node_name = active_node.name
-
-            layout.label(text=node_name, icon="NODE")
-            layout.label(text="Location:")
-
-            nodetype = active_node.bl_idname
-
-            column = layout.column(align=True)
-            if nodetype == "NodeFrame":
-                column.enabled = False
-
-            column.prop(active_node, "location_absolute", index=0, text="X")
-            column.prop(active_node, "location_absolute", index=1, text="Y")
-
-            layout.label(text="Dimension:")
-
-            column = layout.column(align=True)
-            if nodetype == "NodeReroute" or nodetype == "NodeFrame":
-                column.enabled = False
-
-            column.prop(active_node, "process_width", text="Width")
-            column.prop(active_node, "process_height", text="Height")
-
-        else:
-            layout.label(text="No active node found.", icon="NODE")
+        DrawInformation.draw(context, layout)
 
     def execute(
         self, context: bpy.types.Context
@@ -1148,6 +1253,12 @@ class NODE_MT_rightangled_main_popup(bpy.types.Menu):
                 text="Right-Angle Connection",
                 icon_value=custom_icons["rightangled"].icon_id,
             )
+        if custom_icons.get("horizontalize") is not None:
+            layout.operator(
+                "node.rightangled_horizontalize_reroutes",
+                text="Horizontalize Reroutes",
+                icon_value=custom_icons["horizontalize"].icon_id,
+            )
         if custom_icons.get("node_width") is not None:
             layout.operator(
                 "node.rightangled_set_node_width",
@@ -1223,43 +1334,16 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
 
         active_node = context.active_node
 
+        box = layout.box()
+        DrawInformation.draw(context, box)
+
         if active_node is not None:
-            box = layout.box()
-
-            node_name = active_node.name
-
-            box.label(text=node_name, icon="NODE")
-            box.label(text="Location:")
-            nodetype = active_node.bl_idname
-
-            column = box.column(align=True)
-            if nodetype == "NodeFrame":
-                column.enabled = False
-
-            column.prop(active_node, "location_absolute", index=0, text="X")
-            column.prop(active_node, "location_absolute", index=1, text="Y")
-
-            box.label(text="Dimensions:")
-
-            column = box.column(align=True)
-            if nodetype == "NodeReroute" or nodetype == "NodeFrame":
-                column.enabled = False
-
-            column.prop(active_node, "process_width", text="Width")
-            column.prop(active_node, "process_height", text="Height")
-
             box.operator(
                 "node.rightangled_refresh_timer",
                 text="Refresh Information",
                 icon="FILE_REFRESH",
             )
-
             box.separator()
-
-        else:
-            box = layout.box()
-
-            box.label(text="No active node found.", icon="NODE")
 
         layout.separator()
 
@@ -1370,7 +1454,29 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
-# Handlers for the process_width and process_height properties of a node
+# Handlers for the process_xxxx properties of a node
+
+
+def get_node_process_x(self) -> float:
+    """Get Handler for the process_x property of a node."""
+    return self.location_absolute.x
+
+
+def set_node_process_x(self, value: float) -> None:
+    """Set Handler for the process_x property of a node."""
+    diff_x = value - self.location_absolute.x
+    self.location.x += diff_x
+
+
+def get_node_process_y(self) -> float:
+    """Get Handler for the process_y property of a node."""
+    return self.location_absolute.y
+
+
+def set_node_process_y(self, value: float) -> None:
+    """Set Handler for the process_y property of a node."""
+    diff_y = value - self.location_absolute.y
+    self.location.y += diff_y
 
 
 def get_node_process_width(self) -> float:
@@ -1393,6 +1499,26 @@ def get_node_process_height(self) -> float:
         return 0.0
 
     return (self.dimensions / ui_scale()).y
+
+
+def set_node_process_height(self, value: float) -> None:
+    """Set Handler for the process_height property of a node."""
+    if self.bl_idname != "NodeReroute":
+        self.height = value
+
+
+def get_node_process_shrink(self) -> bool:
+    """Get Handler for the process_shrink property of a node."""
+    if self.bl_idname != "NodeFrame":
+        return False
+
+    return getattr(self, "shrink", False)
+
+
+def set_node_process_shrink(self, value: bool) -> None:
+    """Set Handler for the process_shrink property of a node."""
+    if self.bl_idname == "NodeFrame":
+        setattr(self, "shrink", value)
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
@@ -1502,6 +1628,20 @@ def register() -> None:
         addon_keymaps.append((keymap, keymap_item))
 
     # Extend the custom property to all node classes (bpy.types.Node)
+    bpy.types.Node.process_x = bpy.props.FloatProperty(
+        name="X location",
+        description="X location of the node",
+        precision=3,
+        get=get_node_process_x,
+        set=set_node_process_x,
+    )
+    bpy.types.Node.process_y = bpy.props.FloatProperty(
+        name="Y location",
+        description="Y location of the node",
+        precision=3,
+        get=get_node_process_y,
+        set=set_node_process_y,
+    )
     bpy.types.Node.process_width = bpy.props.FloatProperty(
         name="Node Width",
         description="Width of the node",
@@ -1514,7 +1654,13 @@ def register() -> None:
         description="Height of the node",
         precision=3,
         get=get_node_process_height,
-        options={"READ_ONLY"},
+        set=set_node_process_height,
+    )
+    bpy.types.Node.process_shrink = bpy.props.BoolProperty(
+        name="Shrink",
+        description="Shrink the frame node",
+        get=get_node_process_shrink,
+        set=set_node_process_shrink,
     )
 
 
@@ -1530,10 +1676,16 @@ def unregister() -> None:
         bpy.app.timers.unregister(force_redraw_node_editor_timer)
 
     # Delete the custom node properties when unregistering
-    if hasattr(bpy.types.Node, "process_width"):
-        del bpy.types.Node.process_width
+    if hasattr(bpy.types.Node, "process_shrink"):
+        del bpy.types.Node.process_shrink
     if hasattr(bpy.types.Node, "process_height"):
         del bpy.types.Node.process_height
+    if hasattr(bpy.types.Node, "process_width"):
+        del bpy.types.Node.process_width
+    if hasattr(bpy.types.Node, "process_y"):
+        del bpy.types.Node.process_y
+    if hasattr(bpy.types.Node, "process_x"):
+        del bpy.types.Node.process_x
 
     # Delete the keymaps when unregistering
     global addon_keymaps
