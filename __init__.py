@@ -270,7 +270,7 @@ class RightAngledPreferences(bpy.types.AddonPreferences):
     space: bpy.props.FloatProperty(
         name="Space Length",
         description="Space length between nodes",
-        default=22.7,
+        default=22.0,
         min=10.0,
         max=240.0,
     )
@@ -734,7 +734,7 @@ class AlignNodePositionOperator(BaseOperator):
         """Align selected nodes to the left of the active node."""
 
         active_node = getattr(context, "active_node", None)
-        selected_nodes = getattr(context, "selected_nodes", [])
+        selected_nodes = list(getattr(context, "selected_nodes", []))
 
         if active_node is None or len(selected_nodes) == 0:
             return {"CANCELLED"}
@@ -856,7 +856,7 @@ class NODE_OT_rightangled_align_bottom(AlignNodePositionOperator):
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Adjust the Spaces between Selected Nodes Horizontally
-class NODE_OT_rightangled_space_horizontal(BaseOperator):
+class NODE_OT_rightangled_space_horizontal(AlignNodePositionOperator):
     """Adjust the Spaces between selected nodes horizontally."""
 
     bl_idname = "node.rightangled_space_horizontal"
@@ -868,31 +868,37 @@ class NODE_OT_rightangled_space_horizontal(BaseOperator):
         if context.active_node is None or context.selected_nodes is None:
             return {"CANCELLED"}
 
-        active_node = context.active_node
         space = self.get_preferences(context).space
 
-        # Sort selected nodes based on their X location
-        nodes_left = {}
-        nodes_right = {}
-        list_nodes_same = []
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
+        active_node = getattr(context, "active_node", None)
+        selected_nodes = list(getattr(context, "selected_nodes", []))
 
+        if active_node is None or len(selected_nodes) == 0:
+            return {"CANCELLED"}
+
+        frame_nodes, non_frame_nodes = self.separate_framenodes(selected_nodes)
+        target_nodes = frame_nodes + non_frame_nodes
+
+        # Sort selected nodes based on their X location
+        dict_nodes_left = {}
+        dict_nodes_right = {}
+        list_nodes_same = []
+        x_center = round(active_node.location_absolute.x, NDIGITS)
+        for node in target_nodes:
             x_location = round(node.location_absolute.x, NDIGITS)
 
-            if node.location_absolute.x < active_node.location_absolute.x:
-                list_nodes = nodes_left.get(x_location)
+            if x_location < x_center:
+                list_nodes = dict_nodes_left.get(x_location)
 
                 if list_nodes is None:
-                    nodes_left[x_location] = [node]
+                    dict_nodes_left[x_location] = [node]
                 else:
                     list_nodes.append(node)
-            elif node.location_absolute.x > active_node.location_absolute.x:
-                list_nodes = nodes_right.get(x_location)
+            elif x_location > x_center:
+                list_nodes = dict_nodes_right.get(x_location)
 
                 if list_nodes is None:
-                    nodes_right[x_location] = [node]
+                    dict_nodes_right[x_location] = [node]
                 else:
                     list_nodes.append(node)
             else:
@@ -905,13 +911,14 @@ class NODE_OT_rightangled_space_horizontal(BaseOperator):
             node.location_absolute.x = base_x
 
         base_x = get_node_leftmost_x(active_node)
-        for before_x in sorted(nodes_left.keys(), reverse=True):
+        for before_x in sorted(dict_nodes_left.keys(), reverse=True):
             leftmost_x = base_x
 
-            for node in nodes_left[before_x]:
+            for node in dict_nodes_left[before_x]:
                 node_width = get_node_width(node)
                 after_x = base_x - space - node_width
-                node.location_absolute.x = after_x
+                delta_x = after_x - node.location_absolute.x
+                node.location.x += delta_x
 
                 if after_x < leftmost_x:
                     leftmost_x = after_x
@@ -919,13 +926,14 @@ class NODE_OT_rightangled_space_horizontal(BaseOperator):
             base_x = leftmost_x  # Update base_x
 
         base_x = get_node_rightmost_x(active_node)
-        for before_x in sorted(nodes_right.keys()):
+        for before_x in sorted(dict_nodes_right.keys()):
             rightmost_x = base_x
 
-            for node in nodes_right[before_x]:
+            for node in dict_nodes_right[before_x]:
                 node_width = get_node_width(node)
                 after_x = base_x + space
-                node.location_absolute.x = after_x
+                delta_x = after_x - node.location_absolute.x
+                node.location.x += delta_x
 
                 if after_x + node_width > rightmost_x:
                     rightmost_x = after_x + node_width
@@ -937,7 +945,7 @@ class NODE_OT_rightangled_space_horizontal(BaseOperator):
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Adjust the Spaces between Selected Nodes Vertically
-class NODE_OT_rightangled_space_vertical(BaseOperator):
+class NODE_OT_rightangled_space_vertical(AlignNodePositionOperator):
     """Adjust the Spaces between Selected Nodes Vertically."""
 
     bl_idname = "node.rightangled_space_vertical"
@@ -950,32 +958,38 @@ class NODE_OT_rightangled_space_vertical(BaseOperator):
         if context.active_node is None or context.selected_nodes is None:
             return {"CANCELLED"}
 
-        active_node = context.active_node
         space = self.get_preferences(context).space
 
-        # Sort selected nodes based on their Y location
-        nodes_top = {}
-        nodes_bottom = {}
-        list_nodes_same = []
-        for node in context.selected_nodes:
-            if is_node_not_to_touch(node, active_node):
-                continue
+        active_node = getattr(context, "active_node", None)
+        selected_nodes = list(getattr(context, "selected_nodes", []))
 
+        if active_node is None or len(selected_nodes) == 0:
+            return {"CANCELLED"}
+
+        frame_nodes, non_frame_nodes = self.separate_framenodes(selected_nodes)
+        target_nodes = frame_nodes + non_frame_nodes
+
+        # Sort selected nodes based on their Y location
+        dict_nodes_top = {}
+        dict_nodes_bottom = {}
+        list_nodes_same = []
+        y_center = round(active_node.location_absolute.y, NDIGITS)
+        for node in target_nodes:
             y_location = round(node.location_absolute.y, NDIGITS)
 
-            if node.location_absolute.y < active_node.location_absolute.y:
-                list_nodes = nodes_bottom.get(y_location)
+            if y_location < y_center:
+                list_nodes = dict_nodes_bottom.get(y_location)
 
                 if list_nodes is None:
-                    nodes_bottom[y_location] = [node]
+                    dict_nodes_bottom[y_location] = [node]
                 else:
                     list_nodes.append(node)
 
-            elif node.location_absolute.y > active_node.location_absolute.y:
-                list_nodes = nodes_top.get(y_location)
+            elif y_location > y_center:
+                list_nodes = dict_nodes_top.get(y_location)
 
                 if list_nodes is None:
-                    nodes_top[y_location] = [node]
+                    dict_nodes_top[y_location] = [node]
                 else:
                     list_nodes.append(node)
 
@@ -989,13 +1003,14 @@ class NODE_OT_rightangled_space_vertical(BaseOperator):
             node.location_absolute.y = base_y
 
         base_y = get_node_bottom_y(active_node)
-        for before_y in sorted(nodes_bottom.keys(), reverse=True):
+        for before_y in sorted(dict_nodes_bottom.keys(), reverse=True):
             bottom_y = base_y
 
-            for node in nodes_bottom[before_y]:
+            for node in dict_nodes_bottom[before_y]:
                 node_height = get_node_height(node)
                 after_y = base_y - space
-                node.location_absolute.y = after_y
+                delta_y = after_y - node.location_absolute.y
+                node.location.y += delta_y
 
                 if after_y - node_height < bottom_y:
                     bottom_y = after_y - node_height
@@ -1003,13 +1018,14 @@ class NODE_OT_rightangled_space_vertical(BaseOperator):
             base_y = bottom_y  # Update base_y
 
         base_y = get_node_top_y(active_node)
-        for before_y in sorted(nodes_top.keys()):
+        for before_y in sorted(dict_nodes_top.keys()):
             top_y = base_y + space
 
-            for node in nodes_top[before_y]:
+            for node in dict_nodes_top[before_y]:
                 node_height = get_node_height(node)
                 after_y = base_y + space + node_height
-                node.location_absolute.y = after_y
+                delta_y = after_y - node.location_absolute.y
+                node.location.y += delta_y
 
                 if after_y > top_y:
                     top_y = after_y
