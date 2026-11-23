@@ -16,3 +16,8 @@ ignore = ["UP032"]  # UP032: Use f-string instead of format call
 
 [tool.ruff.lint.pycodestyle]
 max-doc-length = 72  # Maximum line length for comments and docstrings
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]

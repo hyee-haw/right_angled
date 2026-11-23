@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 # Constants
 REFRESH_INTERVAL: float = 0.10  # Panel Refresh interval in seconds
-NDIGITS: int = 1  # Number of decimal digits for float values
+NDIGITS: int = 0  # Number of decimal digits for float values
 
 # Global variables
 addon_keymaps: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
@@ -181,33 +181,6 @@ def get_socket_location(socket: bpy.types.NodeSocket) -> mathutils.Vector:
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
-# Defines to checks if a node is not to be touched
-def is_node_not_to_touch(
-    node: bpy.types.Node, active_node: bpy.types.Node
-) -> bool:
-    """Checks if a node must not be touched."""
-
-    def is_descendant_of(
-        descendant: bpy.types.Node, ancestor: bpy.types.Node
-    ) -> bool:
-        """
-        Recursively checks if the node is a descendant of the ancestor.
-        """
-        if descendant == ancestor:
-            return True
-        elif descendant.parent is not None:
-            return is_descendant_of(descendant.parent, ancestor)
-        else:
-            return False
-
-    return (
-        node == active_node
-        or is_descendant_of(node, active_node)
-        or node.bl_idname == "NodeFrame"
-    )
-
-
-# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Defines to get the children list of frame nodes in a node tree
 def get_dict_list_children(
     node_tree: bpy.types.NodeTree,
@@ -232,28 +205,6 @@ def get_dict_list_children(
 
     # Return the dictionary mapping frame nodes to their child nodes
     return dict_children
-
-
-# noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
-def move_framenode(
-    framenode: bpy.types.Node,
-    node_tree: bpy.types.NodeTree,
-    delta_location: mathutils.Vector,
-) -> None:
-
-    if framenode.bl_idname != "NodeFrame":
-        return
-
-    dict_list_children = get_dict_list_children(node_tree)
-    list_children = dict_list_children.get(framenode, [])
-
-    for child in list_children:
-        if child.bl_idname == "NodeFrame":
-            move_framenode(child, node_tree, delta_location)
-
-        child.location_absolute += delta_location
-
-    framenode.location_absolute += delta_location
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
@@ -454,13 +405,13 @@ class ChangeNodePositionOperator(BaseOperator):
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Recursively adjust the position of connected nodes to create
 # right-angled connections
-class NODE_OT_rightangled_right_angle_connection(ChangeNodePositionOperator):
+class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
     """
     Recursively adjust the position of connected nodes to create
     right-angled connections.
     """
 
-    bl_idname = "node.rightangled_right_angle_connection"
+    bl_idname = "node.rightangled_rightangle_connection"
     bl_label = "Right-Angle Connection"
 
     def execute(
@@ -472,14 +423,14 @@ class NODE_OT_rightangled_right_angle_connection(ChangeNodePositionOperator):
 
         list_selected_nodes = list(selected_nodes).copy()
 
-        if active_node is None or active_node not in selected_nodes:
+        if active_node is None or active_node.select is False:
             return {"CANCELLED"}
 
         self.rightangle_connection(context, active_node)
 
         # Horizontalize selected reroute nodes after adjusting
         selected_nodes = getattr(context, "selected_nodes", [])
-        if selected_nodes is not None and len(selected_nodes) > 0:
+        if len(selected_nodes) > 0:
             bpy.ops.node.rightangled_horizontalize_reroutes()
 
         # rightangle_connection may deselect nodes, so we reselect them
@@ -1265,7 +1216,7 @@ class NODE_MT_rightangled_main_popup(bpy.types.Menu):
 
         if custom_icons.get("rightangled") is not None:
             layout.operator(
-                "node.rightangled_right_angle_connection",
+                "node.rightangled_rightangle_connection",
                 text="Right-Angle Connection",
                 icon_value=custom_icons["rightangled"].icon_id,
             )
@@ -1365,7 +1316,7 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
 
         if custom_icons.get("rightangled") is not None:
             layout.operator(
-                "node.rightangled_right_angle_connection",
+                "node.rightangled_rightangle_connection",
                 text="Right-Angle Connection",
                 icon_value=custom_icons["rightangled"].icon_id,
             )
@@ -1591,7 +1542,7 @@ list_icon_files = [
 
 classes = (
     RightAngledPreferences,
-    NODE_OT_rightangled_right_angle_connection,
+    NODE_OT_rightangled_rightangle_connection,
     NODE_OT_rightangled_horizontalize_reroutes,
     NODE_OT_rightangled_set_node_width,
     NODE_OT_rightangled_align_left,
