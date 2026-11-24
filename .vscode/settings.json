@@ -5,6 +5,7 @@
         "reportAttributeAccessIssue": "none",
     },
     "python.analysis.typeCheckingMode": "standard",
+    "python.analysis.extraPaths": [".."],
     "editor.defaultFormatter": "charliermarsh.ruff",
     "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {

@@ -5,14 +5,22 @@
 - Sync the Python environment: `uv sync`
 - Lint the project: `uv run ruff check .`
 - Lint only the add-on module: `uv run ruff check __init__.py`
+- Run Blender tests:
+  `blender --background --factory-startup --python-exit-code 1 --python tests\blender\run_tests.py`
+- Run one Blender test:
+  `blender --background --factory-startup --python-exit-code 1 --python tests\blender\run_tests.py -- --test NodeTreeTests.test_connected_nodes_are_found_from_each_endpoint`
+- Run interactive Blender UI tests through Blender Lab MCP: see
+  `docs/ui-tests.md` for prerequisites and the command.
 - Build the extension package (requires Blender 4.2+ on `PATH`):
   `blender --command extension build --source-dir . --output-dir dist`
 
-There is no automated test suite or single-test runner. To check one behavior,
-open a Blender Node Editor, create a small node setup for that operation, and
-invoke it from the search menu (F3). For right-angle connection, include a
-connected reroute and verify the original node selection is restored. For
-alignment or spacing, include a frame or reroute to check special-node handling.
+The Blender test runner uses the standard library `unittest` and must run with
+Blender's Python. It covers node-tree helpers and registration lifecycle.
+The separate MCP UI tests cover right-angle connections with a reroute and
+selection restoration, frame alignment, spacing, and node width on the latest
+Blender. They exercise operators in a real Node Editor, not mouse or keyboard
+input. Other layouts, UI scales, and supported Blender versions still require
+additional validation.
 
 ## Architecture
 
