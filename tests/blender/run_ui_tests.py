@@ -20,6 +20,7 @@ CASES = (
     "horizontal_spacing",
     "vertical_spacing",
     "width",
+    "ui_resources",
 )
 
 

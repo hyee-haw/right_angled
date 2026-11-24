@@ -82,7 +82,7 @@ class AddonRegistrationTests(unittest.TestCase):
                         hasattr(bpy.types.Node, property_name)
                     )
 
-            self.assertIsNotNone(addon.custom_icons)
+            self.assertIsNotNone(addon.ui.custom_icons)
             bpy.app.timers.register(
                 addon.force_redraw_node_editor_timer,
                 first_interval=60.0,
@@ -101,12 +101,20 @@ class AddonRegistrationTests(unittest.TestCase):
                 self.assertFalse(hasattr(bpy.types.Node, property_name))
 
         self.assertEqual(addon.addon_keymaps, [])
-        self.assertIsNone(addon.custom_icons)
+        self.assertIsNone(addon.ui.custom_icons)
         self.assertFalse(
             bpy.app.timers.is_registered(
                 addon.force_redraw_node_editor_timer
             )
         )
+
+        addon.register()
+        try:
+            self.assertIsNotNone(addon.ui.custom_icons)
+            self.assertTrue(hasattr(bpy.types.Node, "process_x"))
+        finally:
+            addon.unregister()
+        self.assertIsNone(addon.ui.custom_icons)
 
 
 def get_script_arguments() -> list[str]:

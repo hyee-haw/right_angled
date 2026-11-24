@@ -24,8 +24,10 @@ additional validation.
 
 ## Architecture
 
-- This Blender 4.2+ extension is implemented in the root-level `__init__.py`,
-  which defines Blender's `register()` and `unregister()` entry points.
+- This Blender 4.2+ extension uses root-level modules: `__init__.py` defines
+  `register()` and `unregister()`, `node_geometry.py` contains geometry helpers,
+  `operators.py` contains node operations, and `ui.py` contains preferences,
+  menus, the sidebar, and shared UI state.
 - `blender_manifest.toml` is the source of truth for extension metadata and
   packaging. Its build exclusions omit development resources such as `.github/`,
   `local/`, and `package/`.
@@ -37,7 +39,8 @@ additional validation.
   the configurable Node Editor shortcut (default Shift+Ctrl+A), and adds
   temporary properties to `bpy.types.Node`. Keep `unregister()` as the inverse:
   stop timers, remove properties and keymaps, unregister classes in reverse
-  order, and release preview icons.
+  order, and release preview icons. UI icon and timer state belongs to `ui.py`;
+  access it through that module so all consumers see the current values.
 
 ## Project Conventions
 

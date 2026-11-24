@@ -60,7 +60,12 @@ def setup(case: str) -> dict:
         child.name = "child"
         child.parent = frame
         child.location = (30, -40)
-    elif case in {"horizontal_spacing", "vertical_spacing", "width"}:
+    elif case in {
+        "horizontal_spacing",
+        "vertical_spacing",
+        "width",
+        "ui_resources",
+    }:
         for name, location in (
             ("first", (-300, 300)),
             ("active", (0, 0)),
@@ -196,6 +201,29 @@ def run(case: str) -> dict:
                 if node.bl_idname != "NodeReroute"
             )
             assert nodes["reroute"].width == reroute_width
+        elif case == "ui_resources":
+            icons = addon.ui.custom_icons
+            assert icons is not None
+            assert all(
+                icons.get(name) is not None for name in addon.list_icon_files
+            )
+            assert any(
+                item.idname == "wm.call_menu"
+                and item.properties is not None
+                and item.properties.name
+                == addon.NODE_MT_rightangled_main_popup.bl_idname
+                for _, item in addon.addon_keymaps
+            )
+            preferences.enable_sidebar = True
+            assert addon.NODE_PT_rightangled_sidebar.poll(bpy.context)
+            preferences.enable_sidebar = False
+            assert not addon.NODE_PT_rightangled_sidebar.poll(bpy.context)
+            preferences.enable_sidebar = True
+            assert bpy.ops.node.rightangled_refresh_timer() == {"FINISHED"}
+            assert addon.ui.is_refreshing
+            assert bpy.app.timers.is_registered(
+                addon.ui.force_redraw_node_editor_timer
+            )
         else:
             raise ValueError(f"Unknown UI test case: {case}")
     area.tag_redraw()
