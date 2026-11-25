@@ -39,14 +39,17 @@ process and removes its temporary user directories when it exits. Do not
 interact with the test window while it runs.
 
 The cases check right-angle connections through a reroute, preservation of
-selected and unselected nodes, alignment of a selected frame and child,
-horizontal and vertical spacing, and uniform node width. The socket alignment
-check allows a two-unit tolerance for Blender's UI layout rounding.
+selection during traversal and after injected failures, postprocessing of
+unvisited nodes, alignment of a selected frame and child, horizontal and
+vertical spacing, and uniform node width. The socket alignment check allows a
+two-unit tolerance for Blender's UI layout rounding.
 They also check icon availability, the add-on shortcut, sidebar visibility
 preferences, and the refresh timer's shared state.
 
 The tests call Blender operators with a Node Editor context; they do not
 simulate mouse clicks, menu navigation, or keyboard shortcuts, or compare
-screenshots. They do not cover every node configuration or UI scale. Continue
-manual checks for those cases and use the background tests for older supported
-Blender versions.
+screenshots. The Undo test explicitly pushes checkpoints before and after the
+operation; it does not verify automatic Undo entries from user interaction.
+They do not cover every node configuration or UI scale. Continue manual checks
+for those cases and use the background tests for older supported Blender
+versions.

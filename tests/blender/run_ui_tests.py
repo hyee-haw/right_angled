@@ -16,6 +16,11 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[2]
 CASES = (
     "right_angle",
+    "right_angle_remaining",
+    "right_angle_selection_stable",
+    "right_angle_exception",
+    "right_angle_postprocess_exception",
+    "right_angle_undo",
     "frame_alignment",
     "horizontal_spacing",
     "vertical_spacing",

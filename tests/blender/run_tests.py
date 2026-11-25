@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import bpy
+import mathutils
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -131,6 +132,92 @@ class NodeTreeTests(unittest.TestCase):
 
         self.assertEqual(addon.get_node_width(reroute), 0.0)
         self.assertEqual(addon.get_node_height(reroute), 0.0)
+
+    def traversal_harness(self) -> tuple[Mock, list[str]]:
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+        harness.set_node_position_socket_origin.return_value = (
+            mathutils.Vector((0.0, 0.0))
+        )
+        visited: list[str] = []
+
+        def traverse(context, node, *args, **kwargs):
+            visited.append(node.name)
+            return operator.rightangle_connection(
+                harness, context, node, *args, **kwargs
+            )
+
+        harness.rightangle_connection.side_effect = traverse
+        return harness, visited
+
+    def test_traversal_prioritizes_reroutes_and_handles_cycle(self) -> None:
+        source = self.node_tree.nodes.new("ShaderNodeMath")
+        source.name = "source"
+        reroute = self.node_tree.nodes.new("NodeReroute")
+        reroute.name = "reroute"
+        target = self.node_tree.nodes.new("ShaderNodeMath")
+        target.name = "target"
+        unselected = self.node_tree.nodes.new("ShaderNodeMath")
+        unselected.name = "unselected"
+        for node in self.node_tree.nodes:
+            node.select = node != unselected
+
+        self.node_tree.links.new(source.outputs[0], target.inputs[0])
+        self.node_tree.links.new(source.outputs[0], reroute.inputs[0])
+        self.node_tree.links.new(reroute.outputs[0], unselected.inputs[0])
+        self.node_tree.links.new(reroute.outputs[0], target.inputs[1])
+        self.node_tree.links.new(target.outputs[0], source.inputs[0])
+
+        harness, visited = self.traversal_harness()
+        selected = {node for node in self.node_tree.nodes if node.select}
+        harness.rightangle_connection(bpy.context, source, selected, set())
+        self.assertEqual(
+            {node for node in self.node_tree.nodes if node.select}, selected
+        )
+
+        moves = [
+            (call.args[0].name, call.args[2].name)
+            for call in harness.set_node_position_socket_origin.call_args_list
+        ]
+        self.assertEqual(visited, ["source", "reroute", "target"])
+        self.assertEqual(
+            moves,
+            [
+                ("reroute", "source"),
+                ("reroute", "unselected"),
+                ("target", "reroute"),
+            ],
+        )
+
+    def test_multi_input_traverses_without_adjusting_connected_nodes(
+        self,
+    ) -> None:
+        tree = bpy.data.node_groups.new("Multi-input Test", "GeometryNodeTree")
+        assert tree is not None
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        first = tree.nodes.new("GeometryNodeMeshCube")
+        first.name = "first"
+        second = tree.nodes.new("GeometryNodeMeshCube")
+        second.name = "second"
+        join = tree.nodes.new("GeometryNodeJoinGeometry")
+        join.name = "join"
+        for node in tree.nodes:
+            node.select = True
+        tree.links.new(first.outputs["Mesh"], join.inputs["Geometry"])
+        tree.links.new(second.outputs["Mesh"], join.inputs["Geometry"])
+
+        harness, visited = self.traversal_harness()
+        selected = {node for node in tree.nodes if node.select}
+        harness.rightangle_connection(bpy.context, first, selected, set())
+
+        self.assertEqual(visited, ["first", "join", "second"])
+        self.assertEqual(
+            {node for node in tree.nodes if node.select}, selected
+        )
+        harness.set_node_position_socket_origin.assert_not_called()
 
 
 class AddonRegistrationTests(unittest.TestCase):

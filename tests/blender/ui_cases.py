@@ -1,4 +1,5 @@
 import math
+from unittest.mock import patch
 
 import bpy
 
@@ -32,7 +33,14 @@ def setup(case: str) -> dict:
         raise RuntimeError("Test material has no node tree")
     tree.nodes.clear()
 
-    if case == "right_angle":
+    if case in {
+        "right_angle",
+        "right_angle_remaining",
+        "right_angle_selection_stable",
+        "right_angle_exception",
+        "right_angle_postprocess_exception",
+        "right_angle_undo",
+    }:
         source = tree.nodes.new("ShaderNodeValue")
         source.name = "source"
         source.location = (-300, 100)
@@ -49,6 +57,17 @@ def setup(case: str) -> dict:
         unselected.location = (100, -350)
         tree.links.new(source.outputs[0], unselected.inputs[0])
         active = source
+        if case in {
+            "right_angle_remaining",
+            "right_angle_postprocess_exception",
+        }:
+            disconnected = tree.nodes.new("ShaderNodeValue")
+            disconnected.name = "disconnected"
+            disconnected.location = (-300, -450)
+            extra_reroute = tree.nodes.new("NodeReroute")
+            extra_reroute.name = "unselected_reroute"
+            extra_reroute.location = (100, -600)
+            tree.links.new(disconnected.outputs[0], extra_reroute.inputs[0])
     elif case == "frame_alignment":
         active = tree.nodes.new("ShaderNodeValue")
         active.name = "active"
@@ -83,7 +102,7 @@ def setup(case: str) -> dict:
         raise ValueError(f"Unknown UI test case: {case}")
 
     for node in tree.nodes:
-        node.select = node.name != "unselected"
+        node.select = node.name not in {"unselected", "unselected_reroute"}
     tree.nodes.active = active
 
     region = next(region for region in area.regions if region.type == "WINDOW")
@@ -142,6 +161,117 @@ def run(case: str) -> dict:
             assert nodes.active == nodes["source"]
             assert nodes["target"].location != before
             assert nodes["unselected"].location == unselected_before
+        elif case == "right_angle_remaining":
+            selected = {node.name for node in nodes if node.select}
+            reroute = nodes["unselected_reroute"]
+            original_y = reroute.location_absolute.y
+            expected_y = addon.get_socket_location(
+                nodes["disconnected"].outputs[0]
+            ).y
+            operator = addon.NODE_OT_rightangled_horizontalize_reroutes
+            original = operator.horizontalize_reroutes
+            postprocess_selections = []
+
+            def horizontalize(instance, context):
+                postprocess_selections.append(
+                    [node.name for node in context.selected_nodes]
+                )
+                assert {node.name for node in nodes if node.select} == selected
+                return original(instance, context)
+
+            with patch.object(
+                operator, "horizontalize_reroutes", horizontalize
+            ):
+                status = bpy.ops.node.rightangled_rightangle_connection()
+            assert status == {"FINISHED"}, status
+            assert postprocess_selections == [["disconnected"]]
+            assert {node.name for node in nodes if node.select} == selected
+            assert nodes.active == nodes["source"]
+            assert not reroute.select
+            assert not math.isclose(original_y, reroute.location_absolute.y)
+            assert math.isclose(
+                reroute.location_absolute.y, expected_y, abs_tol=2.0
+            )
+        elif case == "right_angle_selection_stable":
+            selected = {node.name for node in nodes if node.select}
+            original = addon.operators.get_socket_location
+            calls = []
+
+            def read_socket(socket):
+                calls.append(socket.name)
+                assert {node.name for node in nodes if node.select} == selected
+                assert nodes.active == nodes["source"]
+                return original(socket)
+
+            with patch.object(
+                addon.operators, "get_socket_location", side_effect=read_socket
+            ):
+                status = bpy.ops.node.rightangled_rightangle_connection()
+            assert status == {"FINISHED"}, status
+            assert calls
+            assert {node.name for node in nodes if node.select} == selected
+            assert nodes.active == nodes["source"]
+        elif case in {
+            "right_angle_exception",
+            "right_angle_postprocess_exception",
+        }:
+            selected = {node.name for node in nodes if node.select}
+            active = nodes.active
+            if case == "right_angle_exception":
+
+                def fail_read(_):
+                    nodes["unselected"].select = True
+                    nodes.active = nodes["unselected"]
+                    raise RuntimeError("Injected socket location failure")
+
+                failure = patch.object(
+                    addon.operators,
+                    "get_socket_location",
+                    side_effect=fail_read,
+                )
+                expected_error = "Injected socket location failure"
+            else:
+                failure = patch.object(
+                    addon.NODE_OT_rightangled_horizontalize_reroutes,
+                    "horizontalize_reroutes",
+                    side_effect=RuntimeError("Injected postprocess failure"),
+                )
+                expected_error = "Injected postprocess failure"
+
+            with failure:
+                try:
+                    bpy.ops.node.rightangled_rightangle_connection()
+                except RuntimeError as exc:
+                    assert expected_error in str(exc), str(exc)
+                else:
+                    raise AssertionError("Expected the operator to fail")
+            assert {node.name for node in nodes if node.select} == selected
+            assert nodes.active == active
+        elif case == "right_angle_undo":
+            positions = {node.name: node.location.copy() for node in nodes}
+            selected = {node.name for node in nodes if node.select}
+            assert nodes.active is not None
+            active_name = nodes.active.name
+            assert bpy.ops.ed.undo_push(message="Before right angle") == {
+                "FINISHED"
+            }
+            assert bpy.ops.node.rightangled_rightangle_connection() == {
+                "FINISHED"
+            }
+            assert nodes["target"].location != positions["target"]
+            assert bpy.ops.ed.undo_push(message="After right angle") == {
+                "FINISHED"
+            }
+            status = bpy.ops.ed.undo()
+            assert status == {"FINISHED"}, status
+            restored_tree = bpy.data.materials[MATERIAL_NAME].node_tree
+            assert restored_tree is not None
+            restored = restored_tree.nodes
+            assert {node.name for node in restored if node.select} == selected
+            assert restored.active is not None
+            assert restored.active.name == active_name
+            for name, position in positions.items():
+                assert (restored[name].location - position).length < 0.01
         elif case == "frame_alignment":
             child_location = nodes["child"].location.copy()
             status = bpy.ops.node.rightangled_align_left()

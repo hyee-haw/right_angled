@@ -174,21 +174,35 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
         active_node = getattr(context, "active_node", None)
         selected_nodes = getattr(context, "selected_nodes", [])
 
-        list_selected_nodes = list(selected_nodes).copy()
-
         if active_node is None or active_node.select is False:
             return {"CANCELLED"}
 
-        self.rightangle_connection(context, active_node)
+        node_tree = active_node.id_data
+        if not isinstance(node_tree, bpy.types.NodeTree):
+            raise RuntimeError("The active node has no node tree")
 
-        # Horizontalize selected reroute nodes after adjusting
-        selected_nodes = getattr(context, "selected_nodes", [])
-        if len(selected_nodes) > 0:
-            bpy.ops.node.rightangled_horizontalize_reroutes()
+        selected_list = list(selected_nodes)
+        selected_set = set(selected_list)
+        visited: set[bpy.types.Node] = set()
+        selection = [(node, node.select) for node in node_tree.nodes]
+        original_active = node_tree.nodes.active
 
-        # rightangle_connection may deselect nodes, so we reselect them
-        for node in list_selected_nodes:
-            node.select = True
+        try:
+            self.rightangle_connection(
+                context, active_node, selected_set, visited
+            )
+
+            # Previously, only unvisited nodes remained selected here.
+            remaining = [node for node in selected_list if node not in visited]
+            if remaining:
+                with context.temp_override(selected_nodes=remaining):
+                    bpy.ops.node.rightangled_horizontalize_reroutes()
+        finally:
+            for node, was_selected in selection:
+                if node.select != was_selected:
+                    node.select = was_selected
+            if node_tree.nodes.active != original_active:
+                node_tree.nodes.active = original_active
 
         return {"FINISHED"}
 
@@ -196,6 +210,8 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
         self,
         context: bpy.types.Context,
         this_node: bpy.types.Node,
+        selected_nodes: set[bpy.types.Node],
+        visited: set[bpy.types.Node],
         origin_offset: mathutils.Vector = mathutils.Vector((0.0, 0.0)),
     ) -> None:
         """
@@ -203,11 +219,10 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
         right-angled connections.
         """
 
-        # Deselect this node to avoid infinite recursion
-        if this_node.select is False:
+        if this_node not in selected_nodes or this_node in visited:
             return
 
-        this_node.select = False
+        visited.add(this_node)
 
         # Determine if this node is aligned vertically
         if (
@@ -257,7 +272,7 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
                 )
                 is_aligned_vertical = True
 
-            if not that_node.select:
+            if that_node not in selected_nodes or that_node in visited:
                 continue
 
             that_offset = mathutils.Vector((0.0, 0.0))
@@ -281,6 +296,8 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
             self.rightangle_connection(
                 context,
                 that_node,
+                selected_nodes,
+                visited,
                 origin_offset=that_offset,
             )
         return
