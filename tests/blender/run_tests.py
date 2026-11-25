@@ -1,7 +1,9 @@
 import argparse
+import ctypes
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 import bpy
 
@@ -10,6 +12,72 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT.parent))
 
 import right_angled as addon
+from right_angled.socket_location import _socket_offsets
+
+
+class SocketOffsetTests(unittest.TestCase):
+    def test_existing_version_and_platform_boundaries(self) -> None:
+        cases = (
+            ((4, 1, 0), (520, 16, 24)),
+            ((4, 2, 0), (520, 16, 24)),
+            ((5, 0, 99), (520, 16, 24)),
+            ((5, 1, 0), (456, 16, 24)),
+            ((5, 1, 99), (456, 16, 24)),
+            ((5, 2, 0), (456, 24, 32)),
+            ((5, 3, 0), (456, 24, 32)),
+            ((6, 0, 0), (456, 24, 32)),
+        )
+        for version, (runtime, other, windows) in cases:
+            for system, location in (
+                ("Windows", windows),
+                ("Linux", other),
+                ("Darwin", other),
+                ("Other", other),
+            ):
+                with self.subTest(version=version, system=system):
+                    self.assertEqual(
+                        _socket_offsets(version, system), (runtime, location)
+                    )
+
+    def test_reads_runtime_location_and_applies_ui_scale(self) -> None:
+        socket_memory = ctypes.create_string_buffer(32)
+        runtime_memory = ctypes.create_string_buffer(32)
+        runtime_pointer = ctypes.c_void_p.from_buffer(socket_memory, 8)
+        runtime_pointer.value = ctypes.addressof(runtime_memory)
+        location = (ctypes.c_float * 2).from_buffer(runtime_memory, 16)
+        location[:] = (120.0, -40.0)
+        socket = Mock(spec=bpy.types.NodeSocket)
+        socket.as_pointer.return_value = ctypes.addressof(socket_memory)
+
+        with (
+            patch(
+                "right_angled.socket_location._socket_offsets",
+                return_value=(8, 16),
+            ),
+            patch("right_angled.node_geometry.ui_scale", return_value=2.0),
+        ):
+            result = addon.get_socket_location(socket)
+            self.assertEqual((result.x, result.y), (60.0, -20.0))
+
+            runtime_pointer.value = None
+            with self.assertRaisesRegex(
+                Exception, "Get socket location error: Failed to get"
+            ):
+                addon.get_socket_location(socket)
+
+    def test_location_error_retains_original_cause(self) -> None:
+        original_error = ValueError("Invalid address")
+        socket = Mock(spec=bpy.types.NodeSocket)
+        with patch(
+            "right_angled.node_geometry.read_socket_location",
+            side_effect=original_error,
+        ):
+            with self.assertRaisesRegex(
+                Exception, "Get socket location error: Invalid address"
+            ) as raised:
+                addon.get_socket_location(socket)
+        self.assertIs(type(raised.exception), Exception)
+        self.assertIs(raised.exception.__cause__, original_error)
 
 
 class NodeTreeTests(unittest.TestCase):

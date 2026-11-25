@@ -13,11 +13,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://gnu.org>.
 
-import ctypes
-import platform
-
 import bpy
 import mathutils
+
+from .socket_location import read_socket_location
 
 
 # Similar to bpy.context.preferences.view.ui_scale, but this value is
@@ -112,35 +111,10 @@ def get_socket_location(socket: bpy.types.NodeSocket) -> mathutils.Vector:
     """Returns the location of a socket in the node editor space."""
 
     try:
-        # DNA_node_types.h - bNodeSocket - runtime
-        runtime_offset = 520
-
-        if bpy.app.version >= (5, 1, 0):
-            runtime_offset = 456
-
-        # BKE_node_runtime.hh - bNodeSocketRuntime - location
-        location_offset = 16
-
-        if bpy.app.version >= (5, 2, 0):
-            location_offset = 32 - 8
-
-        if platform.system() == "Windows":  # Offset on Windows
-            location_offset += 8
-
-        runtime_address = socket.as_pointer() + runtime_offset
-        runtime_address = ctypes.c_void_p.from_address(runtime_address).value
-
-        if runtime_address is None:
-            raise Exception("Failed to get runtime address.")
-
-        location_address = runtime_address + location_offset
-        sequence = (ctypes.c_float * 2).from_address(location_address)
-        location = mathutils.Vector((sequence[0], sequence[1]))
-
-        return location / ui_scale()
+        return read_socket_location(socket) / ui_scale()
 
     except Exception as e:
-        raise Exception("Get socket location error: " + str(e))
+        raise Exception("Get socket location error: " + str(e)) from e
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
