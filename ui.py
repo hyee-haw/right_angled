@@ -106,7 +106,6 @@ class DrawInformation:
     def draw(context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         active_node = context.active_node
 
-        # Panel Layout
         if active_node is not None:
             node_name = active_node.name
 
@@ -178,7 +177,6 @@ class NODE_OT_rightangled_show_active_info(BaseOperator):
     def execute(
         self, context: bpy.types.Context
     ) -> set["rna_enums.OperatorReturnItems"]:
-        # Display the popup with the active node information
         return context.window_manager.invoke_popup(self)
 
 
@@ -202,7 +200,6 @@ class NODE_OT_rightangled_refresh_timer(BaseOperator):
         global is_refreshed
         global is_refreshing
 
-        # Set the timer flags
         is_refreshed = True
         is_refreshing = True
 
@@ -398,7 +395,6 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
                 persistent=True,
             )
 
-        # Panel Layout
         layout = self.layout
         if layout is None:
             return

@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 CASES = (
     "right_angle",
+    "right_angle_reroute_chain",
     "socket_location",
     "right_angle_remaining",
     "right_angle_selection_stable",
@@ -19,6 +21,14 @@ CASES = (
     "frame_alignment",
     "horizontal_spacing",
     "vertical_spacing",
+    "horizontal_spacing_groups",
+    "vertical_spacing_groups",
+    "horizontal_spacing_reroutes",
+    "vertical_spacing_reroutes",
+    "horizontal_spacing_frames",
+    "vertical_spacing_frames",
+    "horizontal_spacing_active_in_frame",
+    "vertical_spacing_active_in_frame",
     "width",
     "missing_preferences",
     "ui_resources",
@@ -28,12 +38,21 @@ CASES = (
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", type=Path, required=True)
+    parser.add_argument("--ui-scale", type=float)
     args = parser.parse_args()
+    if args.ui_scale is not None and (
+        not math.isfinite(args.ui_scale) or args.ui_scale <= 0
+    ):
+        parser.error("--ui-scale must be a positive finite number")
     blender = args.blender.resolve(strict=True)
 
     env = os.environ.copy()
     env["RIGHT_ANGLED_TEST_ADDON_PARENT"] = str(ROOT.parent)
     env["RIGHT_ANGLED_TEST_CASES"] = json.dumps(CASES)
+    if args.ui_scale is not None:
+        env["RIGHT_ANGLED_TEST_UI_SCALE"] = str(args.ui_scale)
+    else:
+        env.pop("RIGHT_ANGLED_TEST_UI_SCALE", None)
     env.pop("PYTHONOPTIMIZE", None)
     with tempfile.TemporaryDirectory(prefix="right-angled-ui-") as directory:
         root = Path(directory)
@@ -93,6 +112,20 @@ def main() -> None:
                 if not isinstance(version, str) or not version:
                     raise RuntimeError(f"Missing Blender version: {result}")
                 print(f"Blender {version} (interactive)")
+                if args.ui_scale is not None:
+                    scale = result.get("ui_scale")
+                    effective = result.get("effective_ui_scale")
+                    if (
+                        not isinstance(scale, (int, float))
+                        or not math.isclose(scale, args.ui_scale, abs_tol=0.01)
+                        or not isinstance(effective, (int, float))
+                        or not math.isfinite(effective)
+                        or effective <= 0
+                    ):
+                        raise RuntimeError(
+                            f"Invalid UI scale result: {result}"
+                        )
+                    print(f"UI scale {scale}; effective DPI scale {effective}")
                 for case in result["passed"]:
                     print(f"PASS {case}")
             except Exception:

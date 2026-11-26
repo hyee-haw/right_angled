@@ -19,17 +19,34 @@ Blender installation:
 python tests\blender\run_ui_tests.py --blender "C:\Program Files\Blender Foundation\Blender 4.4\blender.exe"
 ```
 
+To test a different Blender UI scale in the isolated session:
+
+```powershell
+python tests\blender\run_ui_tests.py --blender "C:\Program Files\Blender Foundation\Blender 4.4\blender.exe" --ui-scale 1.25
+```
+
+The runner reports the requested Blender UI scale and effective DPI scale;
+the latter also depends on the system display settings.
+
 The runner starts a dedicated Blender window, waits for the Node Editor to
 render, and reports each case as `PASS`. Failure produces a traceback and a
 nonzero exit code. The runner closes its own Blender process and removes its
 temporary user and recovery files when it exits. Do not interact with the test
 window while it runs.
 
-The cases check right-angle connections through a reroute, preservation of
+The cases check right-angle connections through one or two linked reroutes,
+preservation of
 selection during traversal and after injected failures, postprocessing of
 unvisited nodes, alignment of a selected frame and child, horizontal and
 vertical spacing, uniform node width, and error reporting without node changes
-when preferences are unavailable. They compare input and output socket
+when preferences are unavailable. Spacing cases cover rounded coordinate
+groups with differing dimensions, reroutes, and selected nested frames with
+children, on both axes. They check the active node, selection, unselected nodes,
+and the unaffected axis. When the active node is inside a selected frame, they
+also check its movement with the frame and the existing ordering of placement.
+The nested frame cases check positions after redraw, allowing two units for
+frame bounds and child-local layout adjustments.
+They compare input and output socket
 coordinates with the nodes' edges and bounds, then verify that both sockets
 follow their nodes after movement and redraw. Socket position and alignment
 checks allow a two-unit tolerance for Blender's UI layout rounding.

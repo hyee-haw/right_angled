@@ -10,6 +10,55 @@ MATERIAL_NAME = "Right-Angled UI Test"
 SOCKET_MOVEMENTS = {"source": (45.0, -35.0), "target": (-55.0, 40.0)}
 
 
+def setup_spacing_case(tree: bpy.types.NodeTree, case: str) -> bpy.types.Node:
+    horizontal = case.startswith("horizontal")
+
+    def add_node(
+        name: str, kind: str, along: float, across: float, width: float = 140
+    ) -> bpy.types.Node:
+        node = tree.nodes.new(kind)
+        node.name = name
+        node.location = (along, across) if horizontal else (across, along)
+        if kind != "NodeReroute":
+            node.width = width
+        return node
+
+    active = add_node("active", "ShaderNodeValue", 0, 0)
+    add_node("unselected", "ShaderNodeValue", 800, -800)
+    if case.endswith("_groups"):
+        add_node("same", "ShaderNodeValue", 0.2, 200)
+        add_node("near_negative_small", "ShaderNodeValue", -300, -200, 100)
+        add_node("near_negative_large", "ShaderNodeMath", -300.2, -400, 220)
+        add_node("far_negative", "ShaderNodeValue", -600, -600)
+        add_node("near_positive_small", "ShaderNodeValue", 300, 400, 100)
+        add_node("near_positive_large", "ShaderNodeMath", 300.2, 600, 220)
+        add_node("far_positive", "ShaderNodeValue", 600, 800)
+    elif case.endswith("_reroutes"):
+        add_node("near_negative", "NodeReroute", -300, -200)
+        add_node("far_negative", "ShaderNodeValue", -600, -400)
+        add_node("near_positive", "ShaderNodeValue", 300, 200)
+        add_node("far_positive", "NodeReroute", 600, 400)
+    elif case.endswith("_frames"):
+        add_node("other", "ShaderNodeValue", -400, 300)
+        frame = add_node("frame", "NodeFrame", 400, -300)
+        inner = tree.nodes.new("NodeFrame")
+        inner.name = "inner"
+        inner.parent = frame
+        inner.location = (30, -40)
+        child = tree.nodes.new("ShaderNodeValue")
+        child.name = "child"
+        child.parent = inner
+        child.location = (30, -40)
+    elif case.endswith("_active_in_frame"):
+        frame = add_node("frame", "NodeFrame", 0, 0)
+        active.parent = frame
+        active.location = (30, -40)
+        add_node("other", "ShaderNodeValue", 700 if horizontal else -700, 300)
+    else:
+        raise ValueError(f"Unknown spacing test case: {case}")
+    return active
+
+
 def setup(case: str) -> dict:
     if bpy.app.background:
         raise RuntimeError("UI tests require an interactive Blender session")
@@ -36,6 +85,7 @@ def setup(case: str) -> dict:
 
     if case in {
         "right_angle",
+        "right_angle_reroute_chain",
         "socket_location",
         "right_angle_remaining",
         "right_angle_selection_stable",
@@ -53,7 +103,14 @@ def setup(case: str) -> dict:
         target.name = "target"
         target.location = (300, -200)
         tree.links.new(source.outputs[0], reroute.inputs[0])
-        tree.links.new(reroute.outputs[0], target.inputs[0])
+        if case == "right_angle_reroute_chain":
+            second = tree.nodes.new("NodeReroute")
+            second.name = "reroute_second"
+            second.location = (20, -400)
+            tree.links.new(reroute.outputs[0], second.inputs[0])
+            tree.links.new(second.outputs[0], target.inputs[0])
+        else:
+            tree.links.new(reroute.outputs[0], target.inputs[0])
         unselected = tree.nodes.new("ShaderNodeMath")
         unselected.name = "unselected"
         unselected.location = (100, -350)
@@ -81,6 +138,17 @@ def setup(case: str) -> dict:
         child.name = "child"
         child.parent = frame
         child.location = (30, -40)
+    elif case in {
+        "horizontal_spacing_groups",
+        "vertical_spacing_groups",
+        "horizontal_spacing_reroutes",
+        "vertical_spacing_reroutes",
+        "horizontal_spacing_frames",
+        "vertical_spacing_frames",
+        "horizontal_spacing_active_in_frame",
+        "vertical_spacing_active_in_frame",
+    }:
+        active = setup_spacing_case(tree, case)
     elif case in {
         "horizontal_spacing",
         "vertical_spacing",
@@ -148,6 +216,7 @@ def run(case: str) -> dict:
     window, area, region, tree = get_context()
     nodes = tree.nodes
     preferences = bpy.context.preferences.addons["right_angled"].preferences
+    result: dict[str, object] = {"case": case}
     with bpy.context.temp_override(window=window, area=area, region=region):
         if case == "right_angle":
             selected_nodes = bpy.context.selected_nodes
@@ -164,6 +233,21 @@ def run(case: str) -> dict:
             assert nodes.active == nodes["source"]
             assert nodes["target"].location != before
             assert nodes["unselected"].location == unselected_before
+        elif case == "right_angle_reroute_chain":
+            selected = {node.name for node in nodes if node.select}
+            assert selected == {
+                "source", "reroute", "reroute_second", "target"
+            }
+            before = {
+                node.name: node.location.copy() for node in nodes
+            }
+            status = bpy.ops.node.rightangled_rightangle_connection()
+            assert status == {"FINISHED"}, status
+            assert {node.name for node in nodes if node.select} == selected
+            assert nodes.active == nodes["source"]
+            assert nodes["source"].location == before["source"]
+            assert nodes["unselected"].location == before["unselected"]
+            assert nodes["reroute_second"].location != before["reroute_second"]
         elif case == "socket_location":
             initial = socket_geometry()
             for name, measurement in initial.items():
@@ -332,6 +416,22 @@ def run(case: str) -> dict:
                 75,
                 abs_tol=0.01,
             )
+        elif case in {
+            "horizontal_spacing_groups",
+            "vertical_spacing_groups",
+            "horizontal_spacing_reroutes",
+            "vertical_spacing_reroutes",
+            "horizontal_spacing_frames",
+            "vertical_spacing_frames",
+        }:
+            snapshot = run_spacing_case(tree, preferences, case)
+            if case.endswith("_frames"):
+                result["spacing_snapshot"] = snapshot
+        elif case in {
+            "horizontal_spacing_active_in_frame",
+            "vertical_spacing_active_in_frame",
+        }:
+            run_spacing_active_in_frame(tree, preferences, case)
         elif case == "width":
             preferences.width = 200
             reroute_width = nodes["reroute"].width
@@ -392,7 +492,209 @@ def run(case: str) -> dict:
         else:
             raise ValueError(f"Unknown UI test case: {case}")
     area.tag_redraw()
-    return {"case": case}
+    return result
+
+
+def run_spacing_active_in_frame(
+    tree: bpy.types.NodeTree, preferences, case: str
+) -> None:
+    nodes = tree.nodes
+    active = nodes["active"]
+    frame = nodes["frame"]
+    other = nodes["other"]
+    horizontal = case.startswith("horizontal")
+    axis = 0 if horizontal else 1
+    before = {node.name: node.location_absolute.copy() for node in nodes}
+    active_local = active.location.copy()
+    selected = {node.name for node in nodes if node.select}
+    sizes = {
+        node.name: node.dimensions[axis] / addon.ui_scale() for node in nodes
+    }
+
+    def check(actual: float, expected: float) -> None:
+        assert math.isclose(actual, expected, abs_tol=0.01), (actual, expected)
+
+    assert sizes["active"] > 0 and sizes["frame"] > 0
+    if horizontal:
+        assert before["frame"].x < before["active"].x < before["other"].x
+    else:
+        assert before["other"].y < before["active"].y < before["frame"].y
+    preferences.space = 75
+    operator = (
+        bpy.ops.node.rightangled_space_horizontal
+        if horizontal
+        else bpy.ops.node.rightangled_space_vertical
+    )
+    assert operator() == {"FINISHED"}
+    assert nodes.active == active
+    assert {node.name for node in nodes if node.select} == selected
+    assert (active.location - active_local).length < 0.01
+    frame_delta = frame.location_absolute - before["frame"]
+    active_delta = active.location_absolute - before["active"]
+    assert abs(frame_delta[axis]) > 0.01
+    assert (active_delta - frame_delta).length < 0.01
+    assert (
+        nodes["unselected"].location_absolute - before["unselected"]
+    ).length < 0.01
+    for node in nodes:
+        check(node.location_absolute[1 - axis], before[node.name][1 - axis])
+    if horizontal:
+        check(
+            frame.location_absolute.x + sizes["frame"],
+            before["active"].x - 75,
+        )
+        check(
+            other.location_absolute.x,
+            active.location_absolute.x + sizes["active"] + 75,
+        )
+    else:
+        check(
+            other.location_absolute.y,
+            before["active"].y - sizes["active"] - 75,
+        )
+        check(
+            frame.location_absolute.y - sizes["frame"],
+            before["active"].y + 75,
+        )
+
+
+def run_spacing_case(tree: bpy.types.NodeTree, preferences, case: str) -> dict:
+    nodes = tree.nodes
+    horizontal = case.startswith("horizontal")
+    axis = 0 if horizontal else 1
+    other_axis = 1 - axis
+    before = {node.name: node.location_absolute.copy() for node in nodes}
+    local_before = {node.name: node.location.copy() for node in nodes}
+    selected = {node.name for node in nodes if node.select}
+    active = nodes.active
+    assert active is not None
+    assert active == nodes["active"]
+    sizes = {
+        node.name: (
+            0.0
+            if node.bl_idname == "NodeReroute"
+            else node.dimensions[axis] / addon.ui_scale()
+        )
+        for node in nodes
+    }
+    if case.endswith("_groups"):
+        for first, second in (
+            ("active", "same"),
+            ("near_negative_small", "near_negative_large"),
+            ("near_positive_small", "near_positive_large"),
+        ):
+            assert abs(before[first][axis] - before[second][axis]) > 0.1
+            assert round(before[first][axis]) == round(before[second][axis])
+
+    def position(name: str) -> float:
+        return nodes[name].location_absolute[axis]
+
+    def lower(name: str) -> float:
+        return position(name) if horizontal else position(name) - sizes[name]
+
+    def upper(name: str) -> float:
+        return position(name) + sizes[name] if horizontal else position(name)
+
+    def check(actual: float, expected: float) -> None:
+        assert math.isclose(actual, expected, abs_tol=0.01), (actual, expected)
+
+    preferences.space = 75
+    operator = (
+        bpy.ops.node.rightangled_space_horizontal
+        if horizontal
+        else bpy.ops.node.rightangled_space_vertical
+    )
+    status = operator()
+    assert status == {"FINISHED"}, status
+    assert nodes.active == active
+    assert {node.name for node in nodes if node.select} == selected
+    for node in nodes:
+        check(
+            node.location_absolute[other_axis], before[node.name][other_axis]
+        )
+    assert (nodes["active"].location_absolute - before["active"]).length < 0.01
+    assert (
+        nodes["unselected"].location_absolute - before["unselected"]
+    ).length < 0.01
+
+    if case.endswith("_groups"):
+        check(position("same"), position("active"))
+        for name in ("near_negative_small", "near_negative_large"):
+            check(upper(name), lower("active") - 75)
+        for name in ("near_positive_small", "near_positive_large"):
+            check(lower(name), upper("active") + 75)
+        check(
+            upper("far_negative"),
+            min(lower("near_negative_small"), lower("near_negative_large"))
+            - 75,
+        )
+        check(
+            lower("far_positive"),
+            max(upper("near_positive_small"), upper("near_positive_large"))
+            + 75,
+        )
+        assert not math.isclose(
+            sizes["near_negative_small"], sizes["near_negative_large"],
+            abs_tol=0.01,
+        )
+        assert not math.isclose(
+            sizes["near_positive_small"], sizes["near_positive_large"],
+            abs_tol=0.01,
+        )
+    elif case.endswith("_reroutes"):
+        check(upper("near_negative"), lower("active") - 75)
+        check(upper("far_negative"), lower("near_negative") - 75)
+        check(lower("near_positive"), upper("active") + 75)
+        check(lower("far_positive"), upper("near_positive") + 75)
+    elif case.endswith("_frames"):
+        assert before["other"][axis] < before["active"][axis]
+        assert before["frame"][axis] > before["active"][axis]
+        assert sizes["frame"] > 0
+        check(upper("other"), lower("active") - 75)
+        check(lower("frame"), upper("active") + 75)
+        delta = nodes["frame"].location_absolute - before["frame"]
+        assert abs(delta[axis]) > 0.01
+        for name in ("inner", "child"):
+            assert (nodes[name].location - local_before[name]).length < 0.01
+            movement = nodes[name].location_absolute - before[name]
+            assert (movement - delta).length < 0.01, (name, movement, delta)
+    return {
+        "positions": {
+            node.name: node.location_absolute.copy() for node in nodes
+        },
+        "local_positions": {
+            node.name: node.location.copy() for node in nodes
+        },
+        "selected": selected,
+        "active": active.name,
+    }
+
+
+def check_spacing_redraw(snapshot: dict) -> None:
+    _, _, _, tree = get_context()
+    nodes = tree.nodes
+    assert nodes.active is not None
+    assert nodes.active.name == snapshot["active"]
+    assert {node.name for node in nodes if node.select} == snapshot["selected"]
+    changes = {
+        node.name: {
+            "absolute": tuple(
+                node.location_absolute - snapshot["positions"][node.name]
+            ),
+            "local": tuple(
+                node.location - snapshot["local_positions"][node.name]
+            ),
+        }
+        for node in nodes
+    }
+    for name, change in changes.items():
+        # Redraw can adjust frame bounds and child-local coordinates.
+        absolute_tolerance = 2.0 if name in {"frame", "inner"} else 0.01
+        local_tolerance = (
+            2.0 if name in {"frame", "inner", "child"} else 0.01
+        )
+        assert math.hypot(*change["absolute"]) < absolute_tolerance, changes
+        assert math.hypot(*change["local"]) < local_tolerance, changes
 
 
 def socket_geometry() -> dict:
@@ -455,5 +757,23 @@ def right_angle_alignment() -> dict:
         and math.isclose(target_y, reroute_y, abs_tol=2.0),
         "source_y": source_y,
         "reroute_y": reroute_y,
+        "target_y": target_y,
+    }
+
+
+def reroute_chain_alignment() -> dict:
+    _, _, _, tree = get_context()
+    nodes = tree.nodes
+    source_y = addon.get_socket_location(nodes["source"].outputs[0]).y
+    target_y = addon.get_socket_location(nodes["target"].inputs[0]).y
+    first = nodes["reroute"].location_absolute
+    second = nodes["reroute_second"].location_absolute
+    return {
+        "aligned": math.isclose(source_y, first.y, abs_tol=2.0)
+        and math.isclose(first.x, second.x, abs_tol=2.0)
+        and math.isclose(target_y, second.y, abs_tol=2.0),
+        "source_y": source_y,
+        "first": (first.x, first.y),
+        "second": (second.x, second.y),
         "target_y": target_y,
     }

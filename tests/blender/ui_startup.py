@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -18,6 +19,10 @@ sys.path.insert(0, os.environ["RIGHT_ANGLED_TEST_ADDON_PARENT"])
 if addon_utils.enable("right_angled", default_set=True) is None:
     raise RuntimeError("Could not enable Right-Angled")
 
+requested_scale = os.environ.get("RIGHT_ANGLED_TEST_UI_SCALE")
+if requested_scale is not None:
+    bpy.context.preferences.view.ui_scale = float(requested_scale)
+
 class TestState(TypedDict):
     phase: str
     index: int
@@ -31,6 +36,7 @@ state: TestState = {"phase": "prepare", "index": 0, "passed": []}
 deadline = time.monotonic() + 60
 last_measurement: dict | None = None
 socket_initial: dict | None = None
+spacing_snapshot: dict | None = None
 
 
 def finish(status: str, error: str | None = None) -> None:
@@ -41,6 +47,9 @@ def finish(status: str, error: str | None = None) -> None:
                 "version": bpy.app.version_string,
                 "passed": state["passed"],
                 "error": error,
+                "ui_scale": bpy.context.preferences.view.ui_scale,
+                "effective_ui_scale": bpy.context.preferences.system.dpi
+                / 72.0,
             }
         ),
         encoding="utf-8",
@@ -52,6 +61,7 @@ def step() -> float | None:
     global deadline
     global last_measurement
     global socket_initial
+    global spacing_snapshot
 
     try:
         if time.monotonic() > deadline:
@@ -64,6 +74,12 @@ def step() -> float | None:
             window = bpy.context.window
             if window is None:
                 return 0.2
+            if requested_scale is not None and not math.isclose(
+                bpy.context.preferences.view.ui_scale,
+                float(requested_scale),
+                abs_tol=0.01,
+            ):
+                raise RuntimeError("Blender did not apply the requested scale")
             area = max(
                 window.screen.areas, key=lambda item: item.width * item.height
             )
@@ -84,7 +100,7 @@ def step() -> float | None:
             return 0.2
         if state["phase"] == "run":
             result = cases["run"](case)
-            if case == "right_angle":
+            if case in {"right_angle", "right_angle_reroute_chain"}:
                 state["phase"] = "alignment"
                 deadline = time.monotonic() + 15
                 return 0.2
@@ -93,8 +109,21 @@ def step() -> float | None:
                 state["phase"] = "socket_movement"
                 deadline = time.monotonic() + 15
                 return 0.2
+            if case in {
+                "horizontal_spacing_frames",
+                "vertical_spacing_frames",
+            }:
+                spacing_snapshot = result["spacing_snapshot"]
+                state["phase"] = "spacing_redraw"
+                deadline = time.monotonic() + 15
+                return 0.2
         elif state["phase"] == "alignment":
-            measurement = cases["right_angle_alignment"]()
+            check = (
+                "reroute_chain_alignment"
+                if case == "right_angle_reroute_chain"
+                else "right_angle_alignment"
+            )
+            measurement = cases[check]()
             last_measurement = measurement
             if not measurement["aligned"]:
                 return 0.2
@@ -105,6 +134,10 @@ def step() -> float | None:
             last_measurement = measurement
             if not measurement["aligned"]:
                 return 0.2
+        elif state["phase"] == "spacing_redraw":
+            if spacing_snapshot is None:
+                raise RuntimeError("Spacing snapshot is missing")
+            cases["check_spacing_redraw"](spacing_snapshot)
         else:
             raise RuntimeError(f"Unknown UI test phase: {state['phase']}")
 
@@ -112,6 +145,7 @@ def step() -> float | None:
         state["index"] += 1
         last_measurement = None
         socket_initial = None
+        spacing_snapshot = None
         if state["index"] == len(case_names):
             finish("ok")
             return None

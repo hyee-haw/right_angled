@@ -234,11 +234,71 @@ class NodeTreeTests(unittest.TestCase):
         self.assertEqual(children[outer_frame], [inner_frame])
         self.assertEqual(children[inner_frame], [child])
 
+    def test_geometry_helpers_accept_none(self) -> None:
+        for helper in (
+            addon.get_node_width,
+            addon.get_node_height,
+            addon.get_node_leftmost_x,
+            addon.get_node_rightmost_x,
+            addon.get_node_top_y,
+            addon.get_node_bottom_y,
+        ):
+            with self.subTest(helper=helper.__name__):
+                self.assertEqual(helper(None), 0.0)
+
     def test_reroute_has_no_layout_dimensions(self) -> None:
         reroute = self.node_tree.nodes.new("NodeReroute")
+        reroute.location = (123, -45)
 
         self.assertEqual(addon.get_node_width(reroute), 0.0)
         self.assertEqual(addon.get_node_height(reroute), 0.0)
+        self.assertEqual(addon.get_node_leftmost_x(reroute), 123.0)
+        self.assertEqual(addon.get_node_rightmost_x(reroute), 123.0)
+        self.assertEqual(addon.get_node_top_y(reroute), -45.0)
+        self.assertEqual(addon.get_node_bottom_y(reroute), -45.0)
+
+    def test_alignment_and_spacing_cancel_without_nodes(self) -> None:
+        node = self.node_tree.nodes.new("ShaderNodeValue")
+        preferences = Mock(spec=addon.RightAngledPreferences)
+        preferences.space = 75.0
+        for operator_type in (
+            addon.AlignNodePositionOperator,
+            addon.NODE_OT_rightangled_space_horizontal,
+            addon.NODE_OT_rightangled_space_vertical,
+        ):
+            for active, selected in ((None, [node]), (node, [])):
+                with self.subTest(
+                    operator=operator_type.__name__, active=active
+                ):
+                    context = Mock()
+                    context.active_node = active
+                    context.selected_nodes = selected
+                    operator = Mock(spec=operator_type)
+                    operator.get_preferences.return_value = preferences
+
+                    status = operator_type.execute(operator, context)
+
+                    self.assertEqual(status, {"CANCELLED"})
+                    operator.separate_framenodes.assert_not_called()
+                    operator.align_node.assert_not_called()
+                    if active is None:
+                        operator.get_preferences.assert_not_called()
+
+        for operator_type in (
+            addon.NODE_OT_rightangled_space_horizontal,
+            addon.NODE_OT_rightangled_space_vertical,
+        ):
+            with self.subTest(operator=operator_type.__name__, selected=None):
+                context = Mock()
+                context.active_node = node
+                context.selected_nodes = None
+                operator = Mock(spec=operator_type)
+
+                status = operator_type.execute(operator, context)
+
+                self.assertEqual(status, {"CANCELLED"})
+                operator.get_preferences.assert_not_called()
+                operator.separate_framenodes.assert_not_called()
 
     def traversal_harness(self) -> tuple[Mock, list[str]]:
         operator = addon.NODE_OT_rightangled_rightangle_connection

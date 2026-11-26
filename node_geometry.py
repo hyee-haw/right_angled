@@ -35,7 +35,7 @@ def ui_scale() -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_width(node: bpy.types.Node | None) -> float:
-    """Returns the width of a node."""
+    """Returns the node width, or 0.0 for None or a reroute."""
     if node is None:
         return 0.0
 
@@ -47,7 +47,7 @@ def get_node_width(node: bpy.types.Node | None) -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_height(node: bpy.types.Node | None) -> float:
-    """Returns the height of a node."""
+    """Returns the node height, or 0.0 for None or a reroute."""
     if node is None:
         return 0.0
 
@@ -59,7 +59,7 @@ def get_node_height(node: bpy.types.Node | None) -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_leftmost_x(node: bpy.types.Node | None) -> float:
-    """Returns the leftmost X coordinate of a node."""
+    """Returns the leftmost X coordinate, or 0.0 for None."""
     if node is None:
         return 0.0
 
@@ -70,7 +70,7 @@ def get_node_leftmost_x(node: bpy.types.Node | None) -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_rightmost_x(node: bpy.types.Node | None) -> float:
-    """Returns the rightmost X coordinate of a node."""
+    """Returns the rightmost X coordinate, or 0.0 for None."""
     if node is None:
         return 0.0
 
@@ -82,7 +82,7 @@ def get_node_rightmost_x(node: bpy.types.Node | None) -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_top_y(node: bpy.types.Node | None) -> float:
-    """Returns the top Y coordinate of a node."""
+    """Returns the top Y coordinate, or 0.0 for None."""
     if node is None:
         return 0.0
 
@@ -93,7 +93,7 @@ def get_node_top_y(node: bpy.types.Node | None) -> float:
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 def get_node_bottom_y(node: bpy.types.Node | None) -> float:
-    """Returns the bottom Y coordinate of a node."""
+    """Returns the bottom Y coordinate, or 0.0 for None."""
     if node is None:
         return 0.0
 
@@ -124,7 +124,6 @@ def get_dict_list_children(
 ) -> dict[bpy.types.Node, list[bpy.types.Node]]:
     """Get a dictionary mapping each frame node to its child nodes."""
 
-    # Iterate through all nodes in the node tree
     dict_children = {}
     for node in node_tree.nodes:
         if node.parent is None:
@@ -140,5 +139,4 @@ def get_dict_list_children(
 
             dict_children[node.parent].append(node)
 
-    # Return the dictionary mapping frame nodes to their child nodes
     return dict_children
