@@ -19,7 +19,13 @@ such as electrical schematic design engineers.
 
 ## Requirements
 
-Blender 4.2 LTS or newer.
+Blender 4.4 or newer.
+
+Linux and macOS have not been tested by the maintainers.
+If you encounter problems on these platforms,
+please [report an issue](https://github.com/hyee-haw/right_angled/issues).
+New Blender releases will be tested after release, and issues found will be
+addressed.
 
 ## Usage
 
@@ -82,6 +88,8 @@ Several settings are available under Edit > Preferences... > Add-ons.
 At present, the Blender Python API does not provide a way to retrieve the
 location of a node socket.
 For this reason, the add-on uses a nonstandard, tricky approach to obtain it.
+This depends on Blender's internal memory layout and may crash Blender on
+untested versions or platforms.
 
 The values obtained this way appear to be rounded at some stage.
 As a result, connection lines do not always align perfectly horizontally,

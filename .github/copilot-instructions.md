@@ -9,22 +9,22 @@
   `blender --background --factory-startup --python-exit-code 1 --python tests\blender\run_tests.py`
 - Run one Blender test:
   `blender --background --factory-startup --python-exit-code 1 --python tests\blender\run_tests.py -- --test NodeTreeTests.test_connected_nodes_are_found_from_each_endpoint`
-- Run interactive Blender UI tests through Blender Lab MCP: see
+- Run interactive Blender UI tests: see
   `docs/ui-tests.md` for prerequisites and the command.
 - Build the extension package (requires Blender 4.2+ on `PATH`):
   `blender --command extension build --source-dir . --output-dir dist`
 
 The Blender test runner uses the standard library `unittest` and must run with
 Blender's Python. It covers node-tree helpers and registration lifecycle.
-The separate MCP UI tests cover right-angle connections with a reroute and
-selection restoration, frame alignment, spacing, and node width on the latest
-Blender. They exercise operators in a real Node Editor, not mouse or keyboard
+The separate UI tests cover right-angle connections with a reroute and
+selection restoration, frame alignment, spacing, and node width. They exercise
+operators in a real Node Editor, not mouse or keyboard
 input. Other layouts, UI scales, and supported Blender versions still require
 additional validation.
 
 ## Architecture
 
-- This Blender 4.2+ extension uses root-level modules: `__init__.py` defines
+- This Blender 4.4+ extension uses root-level modules: `__init__.py` defines
   `register()` and `unregister()`, `node_geometry.py` contains geometry helpers,
   `operators.py` contains node operations, and `ui.py` contains preferences,
   menus, the sidebar, and shared UI state.

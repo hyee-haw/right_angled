@@ -7,6 +7,7 @@ import right_angled as addon
 
 
 MATERIAL_NAME = "Right-Angled UI Test"
+SOCKET_MOVEMENTS = {"source": (45.0, -35.0), "target": (-55.0, 40.0)}
 
 
 def setup(case: str) -> dict:
@@ -35,6 +36,7 @@ def setup(case: str) -> dict:
 
     if case in {
         "right_angle",
+        "socket_location",
         "right_angle_remaining",
         "right_angle_selection_stable",
         "right_angle_exception",
@@ -162,6 +164,15 @@ def run(case: str) -> dict:
             assert nodes.active == nodes["source"]
             assert nodes["target"].location != before
             assert nodes["unselected"].location == unselected_before
+        elif case == "socket_location":
+            initial = socket_geometry()
+            for name, measurement in initial.items():
+                assert measurement["valid"], (name, measurement)
+            for name, (dx, dy) in SOCKET_MOVEMENTS.items():
+                nodes[name].location.x += dx
+                nodes[name].location.y += dy
+            area.tag_redraw()
+            return {"case": case, "initial": initial}
         elif case == "right_angle_remaining":
             selected = {node.name for node in nodes if node.select}
             reroute = nodes["unselected_reroute"]
@@ -382,6 +393,53 @@ def run(case: str) -> dict:
             raise ValueError(f"Unknown UI test case: {case}")
     area.tag_redraw()
     return {"case": case}
+
+
+def socket_geometry() -> dict:
+    _, _, _, tree = get_context()
+    measurements = {}
+    for name in SOCKET_MOVEMENTS:
+        node = tree.nodes[name]
+        socket = node.outputs[0] if name == "source" else node.inputs[0]
+        position = addon.get_socket_location(socket)
+        node_location = node.location_absolute
+        dimensions = node.dimensions / addon.ui_scale()
+        edge_x = node_location.x
+        if name == "source":
+            edge_x += dimensions.x
+        bottom_y = node_location.y - dimensions.y
+        valid = (
+            math.isfinite(position.x)
+            and math.isfinite(position.y)
+            and math.isclose(position.x, edge_x, abs_tol=2.0)
+            and bottom_y - 2.0 <= position.y <= node_location.y + 2.0
+        )
+        measurements[name] = {
+            "position": (position.x, position.y),
+            "edge_x": edge_x,
+            "bottom_y": bottom_y,
+            "top_y": node_location.y,
+            "valid": valid,
+        }
+    return measurements
+
+
+def socket_movement(initial: dict) -> dict:
+    current = socket_geometry()
+    movements = {}
+    aligned = True
+    for name, expected in SOCKET_MOVEMENTS.items():
+        before = initial[name]["position"]
+        after = current[name]["position"]
+        delta = (after[0] - before[0], after[1] - before[1])
+        movements[name] = {"expected": expected, "actual": delta}
+        aligned = (
+            aligned
+            and current[name]["valid"]
+            and math.isclose(delta[0], expected[0], abs_tol=2.0)
+            and math.isclose(delta[1], expected[1], abs_tol=2.0)
+        )
+    return {"aligned": aligned, "geometry": current, "movements": movements}
 
 
 def right_angle_alignment() -> dict:

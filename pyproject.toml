@@ -1,6 +1,6 @@
 [project]
 name = "right_angled"
-version = "1.1.4"
+version = "1.1.5"
 description = "Blender add-on for creating right-angled connections between nodes"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -19,6 +19,5 @@ max-doc-length = 72  # Maximum line length for comments and docstrings
 
 [dependency-groups]
 dev = [
-    "mcp>=1.2.0,<2",
     "ruff>=0.17.6",
 ]

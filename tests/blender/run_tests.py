@@ -1,6 +1,7 @@
 import argparse
 import ctypes
 from pathlib import Path
+import runpy
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -101,6 +102,28 @@ class PreferencesTests(unittest.TestCase):
 
 
 class SocketOffsetTests(unittest.TestCase):
+    def test_ui_socket_movement_rejects_stale_or_invalid_values(self) -> None:
+        path = REPOSITORY_ROOT / "tests" / "blender" / "ui_cases.py"
+        cases = runpy.run_path(str(path))
+        check = cases["socket_movement"]
+        initial = {
+            "source": {"position": (100.0, 100.0)},
+            "target": {"position": (300.0, 300.0)},
+        }
+        current = {
+            "source": {"position": (145.0, 65.0), "valid": True},
+            "target": {"position": (245.0, 340.0), "valid": True},
+        }
+        with patch.dict(
+            check.__globals__, {"socket_geometry": Mock(return_value=current)}
+        ):
+            self.assertTrue(check(initial)["aligned"])
+            current["source"]["position"] = initial["source"]["position"]
+            self.assertFalse(check(initial)["aligned"])
+            current["source"]["position"] = (145.0, 65.0)
+            current["target"]["valid"] = False
+            self.assertFalse(check(initial)["aligned"])
+
     def test_existing_version_and_platform_boundaries(self) -> None:
         cases = (
             ((4, 1, 0), (520, 16, 24)),
