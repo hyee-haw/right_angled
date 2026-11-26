@@ -25,6 +25,7 @@ CASES = (
     "horizontal_spacing",
     "vertical_spacing",
     "width",
+    "missing_preferences",
     "ui_resources",
 )
 
@@ -143,11 +144,15 @@ def main() -> None:
     env.pop("PYTHONOPTIMIZE", None)
     with tempfile.TemporaryDirectory(prefix="right-angled-ui-") as directory:
         for variable in (
+            "BLENDER_USER_RESOURCES",
             "BLENDER_USER_CONFIG",
             "BLENDER_USER_SCRIPTS",
             "BLENDER_USER_DATAFILES",
+            "BLENDER_USER_EXTENSIONS",
         ):
-            env[variable] = str(Path(directory) / variable)
+            path = Path(directory) / variable
+            path.mkdir()
+            env[variable] = str(path)
         log_path = Path(directory) / "blender.log"
         with log_path.open("w+", encoding="utf-8") as log:
             process = subprocess.Popen(

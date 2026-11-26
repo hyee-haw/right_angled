@@ -83,6 +83,7 @@ def setup(case: str) -> dict:
         "horizontal_spacing",
         "vertical_spacing",
         "width",
+        "missing_preferences",
         "ui_resources",
     }:
         for name, location in (
@@ -331,6 +332,29 @@ def run(case: str) -> dict:
                 if node.bl_idname != "NodeReroute"
             )
             assert nodes["reroute"].width == reroute_width
+        elif case == "missing_preferences":
+            positions = {node.name: node.location.copy() for node in nodes}
+            widths = {node.name: node.width for node in nodes}
+            with patch.object(
+                addon.operators, "get_addon_preferences", return_value=None
+            ):
+                for operator in (
+                    bpy.ops.node.rightangled_set_node_width,
+                    bpy.ops.node.rightangled_space_horizontal,
+                    bpy.ops.node.rightangled_space_vertical,
+                ):
+                    try:
+                        operator()
+                    except RuntimeError as exc:
+                        assert (
+                            "Right-Angled preferences are unavailable"
+                            in str(exc)
+                        ), str(exc)
+                    else:
+                        raise AssertionError("Expected an operator error")
+                    for node in nodes:
+                        assert node.location == positions[node.name]
+                        assert node.width == widths[node.name]
         elif case == "ui_resources":
             icons = addon.ui.custom_icons
             assert icons is not None

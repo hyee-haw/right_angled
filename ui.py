@@ -19,6 +19,7 @@ import bpy
 import bpy.utils.previews
 
 from .operators import BaseOperator
+from .preferences import get_addon_preferences
 
 if TYPE_CHECKING:
     import bpy.stub_internal.rna_enums as rna_enums
@@ -366,12 +367,8 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         """Poll method to check if the panel can be displayed."""
-        addon = context.preferences.addons[__package__]
-        if addon is None:
-            return False
-
-        preferences = addon.preferences
-        return preferences.enable_sidebar
+        preferences = get_addon_preferences(context)
+        return preferences is not None and preferences.enable_sidebar
 
     def draw(self, context: bpy.types.Context) -> None:
         global custom_icons
@@ -379,10 +376,9 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
         if custom_icons is None:
             return
 
-        addon = context.preferences.addons[__package__]
-        if addon is None:
+        preferences = get_addon_preferences(context)
+        if preferences is None:
             return
-        preferences = addon.preferences
 
         # Start the refresh process if it is not already refreshing
         global is_refreshed

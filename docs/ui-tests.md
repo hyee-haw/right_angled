@@ -41,7 +41,8 @@ interact with the test window while it runs.
 The cases check right-angle connections through a reroute, preservation of
 selection during traversal and after injected failures, postprocessing of
 unvisited nodes, alignment of a selected frame and child, horizontal and
-vertical spacing, and uniform node width. The socket alignment check allows a
+vertical spacing, uniform node width, and error reporting without node changes
+when preferences are unavailable. The socket alignment check allows a
 two-unit tolerance for Blender's UI layout rounding.
 They also check icon availability, the add-on shortcut, sidebar visibility
 preferences, and the refresh timer's shared state.

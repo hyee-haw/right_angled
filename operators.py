@@ -27,6 +27,7 @@ from .node_geometry import (
     get_node_width,
     get_socket_location,
 )
+from .preferences import get_addon_preferences
 
 if TYPE_CHECKING:
     import bpy.stub_internal.rna_enums as rna_enums
@@ -59,10 +60,13 @@ class BaseOperator(bpy.types.Operator):
 
     def get_preferences(
         self, context: bpy.types.Context
-    ) -> "RightAngledPreferences":
+    ) -> "RightAngledPreferences | None":
         """Returns the preferences for this Addon."""
 
-        return bpy.context.preferences.addons[__package__].preferences
+        preferences = get_addon_preferences(context)
+        if preferences is None:
+            self.report({"ERROR"}, "Right-Angled preferences are unavailable")
+        return preferences
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
@@ -384,7 +388,10 @@ class NODE_OT_rightangled_set_node_width(BaseOperator):
         self, context: bpy.types.Context
     ) -> set["rna_enums.OperatorReturnItems"]:
         """Set the width of the selected nodes."""
-        node_width = self.get_preferences(context).width
+        preferences = self.get_preferences(context)
+        if preferences is None:
+            return {"CANCELLED"}
+        node_width = preferences.width
 
         if context.selected_nodes is None:
             return {"FINISHED"}
@@ -589,7 +596,10 @@ class NODE_OT_rightangled_space_horizontal(AlignNodePositionOperator):
         if context.active_node is None or context.selected_nodes is None:
             return {"CANCELLED"}
 
-        space = self.get_preferences(context).space
+        preferences = self.get_preferences(context)
+        if preferences is None:
+            return {"CANCELLED"}
+        space = preferences.space
 
         active_node = getattr(context, "active_node", None)
         selected_nodes = list(getattr(context, "selected_nodes", []))
@@ -679,7 +689,10 @@ class NODE_OT_rightangled_space_vertical(AlignNodePositionOperator):
         if context.active_node is None or context.selected_nodes is None:
             return {"CANCELLED"}
 
-        space = self.get_preferences(context).space
+        preferences = self.get_preferences(context)
+        if preferences is None:
+            return {"CANCELLED"}
+        space = preferences.space
 
         active_node = getattr(context, "active_node", None)
         selected_nodes = list(getattr(context, "selected_nodes", []))

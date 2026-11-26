@@ -16,6 +16,90 @@ import right_angled as addon
 from right_angled.socket_location import _socket_offsets
 
 
+class PreferencesTests(unittest.TestCase):
+    def make_context(self, preferences: object | None) -> Mock:
+        context = Mock()
+        if preferences is None:
+            context.preferences.addons = {}
+        else:
+            entry = Mock()
+            entry.preferences = preferences
+            context.preferences.addons = {addon.__name__: entry}
+        return context
+
+    def test_operator_reads_the_supplied_context(self) -> None:
+        preferences = Mock(spec=addon.RightAngledPreferences)
+        context = self.make_context(preferences)
+        operator = Mock(spec=addon.BaseOperator)
+        operator.report = Mock()
+
+        result = addon.BaseOperator.get_preferences(operator, context)
+
+        self.assertIs(result, preferences)
+        operator.report.assert_not_called()
+
+    def test_missing_preferences_cancel_affected_operators(self) -> None:
+        tree = bpy.data.node_groups.new("Preferences Test", "ShaderNodeTree")
+        assert tree is not None
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        active = tree.nodes.new("ShaderNodeValue")
+        other = tree.nodes.new("ShaderNodeValue")
+        original_positions = [node.location.copy() for node in tree.nodes]
+        original_widths = [node.width for node in tree.nodes]
+
+        for preferences in (None, object()):
+            context = self.make_context(preferences)
+            context.active_node = active
+            context.selected_nodes = [active, other]
+            for operator_type in (
+                addon.NODE_OT_rightangled_set_node_width,
+                addon.NODE_OT_rightangled_space_horizontal,
+                addon.NODE_OT_rightangled_space_vertical,
+            ):
+                with self.subTest(
+                    preferences=preferences, operator=operator_type.__name__
+                ):
+                    operator = Mock(spec=operator_type)
+                    operator.report = Mock()
+                    operator.get_preferences.side_effect = (
+                        lambda ctx: addon.BaseOperator.get_preferences(
+                            operator, ctx
+                        )
+                    )
+
+                    status = operator_type.execute(operator, context)
+
+                    self.assertEqual(status, {"CANCELLED"})
+                    operator.report.assert_called_once_with(
+                        {"ERROR"}, "Right-Angled preferences are unavailable"
+                    )
+                    self.assertEqual(
+                        [node.location for node in tree.nodes],
+                        original_positions,
+                    )
+                    self.assertEqual(
+                        [node.width for node in tree.nodes], original_widths
+                    )
+
+    def test_sidebar_context_and_missing_preferences(self) -> None:
+        preferences = Mock(spec=addon.RightAngledPreferences)
+        context = self.make_context(preferences)
+        for enabled in (True, False):
+            preferences.enable_sidebar = enabled
+            self.assertEqual(
+                addon.NODE_PT_rightangled_sidebar.poll(context), enabled
+            )
+
+        for invalid in (None, object()):
+            with self.subTest(preferences=invalid):
+                context = self.make_context(invalid)
+                self.assertFalse(addon.NODE_PT_rightangled_sidebar.poll(context))
+                panel = Mock(spec=addon.NODE_PT_rightangled_sidebar)
+                with patch.object(addon.ui, "custom_icons", Mock()):
+                    addon.NODE_PT_rightangled_sidebar.draw(panel, context)
+                self.assertEqual(panel.mock_calls, [])
+
+
 class SocketOffsetTests(unittest.TestCase):
     def test_existing_version_and_platform_boundaries(self) -> None:
         cases = (
