@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import bpy
 import bpy.utils.previews
 
+from . import curve_to_line
 from .operators import BaseOperator
 from .preferences import get_addon_preferences
 
@@ -84,6 +85,17 @@ class RightAngledPreferences(bpy.types.AddonPreferences):
             if keymap_item.properties.name != popup_idname:
                 continue
 
+            row = layout.row()
+            row.alignment = "LEFT"
+            row.context_pointer_set("Keymap", keymap)
+            row.prop(keymap_item, "active", text="Enable")
+            row.prop(keymap_item, "map_type", text="")
+            row.prop(keymap_item, "type", text="", full_event=True)
+
+        layout.label(text="Curve to Lines Shortcut:")
+        for keymap_item in keymap.keymap_items:
+            if keymap_item.idname != "node.rightangled_curve_to_line":
+                continue
             row = layout.row()
             row.alignment = "LEFT"
             row.context_pointer_set("Keymap", keymap)
@@ -346,6 +358,157 @@ class NODE_MT_rightangled_main_popup(bpy.types.Menu):
         layout.menu("NODE_MT_rightangled_space_menu", text="Spacing")
 
 
+class NODE_OT_rightangled_watch_modifiers(bpy.types.Operator):
+    """Track shortcut modifiers without consuming input."""
+
+    bl_idname = "node.rightangled_watch_modifiers"
+    bl_label = "Watch Curve to Lines Modifiers"
+    bl_options = {"INTERNAL"}  # noqa: RUF012
+    sessions: dict[int, "NODE_OT_rightangled_watch_modifiers"] = {}
+
+    def update(self, event: bpy.types.Event) -> None:
+        keyconfig = self.window_manager.keyconfigs.addon
+        keymap = (
+            keyconfig.keymaps.get("Node Editor")
+            if keyconfig is not None
+            else None
+        )
+        held = False
+        if event.type == "WINDOW_DEACTIVATE":
+            self.focused = False
+        elif not event.type.startswith("TIMER"):
+            self.focused = True
+        if keymap is not None and self.focused:
+            for item in keymap.keymap_items:
+                required = (item.shift, item.ctrl, item.alt, item.oskey)
+                if (
+                    item.idname == "node.rightangled_curve_to_line"
+                    and item.active
+                    and item.type == "RIGHTMOUSE"
+                    and item.key_modifier == "NONE"
+                    and not item.any
+                    and any(required)
+                    and required
+                    == (event.shift, event.ctrl, event.alt, event.oskey)
+                ):
+                    held = True
+                    break
+        if held != self.held:
+            self.held = held
+            area = self._area()
+            if area is not None:
+                area.tag_redraw()
+
+    def _area(self) -> bpy.types.Area | None:
+        for window in self.window_manager.windows:
+            if window.as_pointer() == self.window_pointer:
+                return next(
+                    (
+                        area for area in window.screen.areas
+                        if area.as_pointer() == self.area_pointer
+                    ),
+                    None,
+                )
+        return None
+
+    def _stop(self) -> None:
+        if self.timer is not None:
+            self.window_manager.event_timer_remove(self.timer)
+            self.timer = None
+        if self.sessions.get(self.area_pointer) is self:
+            del self.sessions[self.area_pointer]
+        self.held = False
+        area = self._area()
+        if area is not None:
+            area.tag_redraw()
+
+    def invoke(
+        self, context: bpy.types.Context, event: bpy.types.Event
+    ) -> set["rna_enums.OperatorReturnItems"]:
+        area = context.area
+        window = context.window
+        if area is None or window is None or area.type != "NODE_EDITOR":
+            return {"CANCELLED", "PASS_THROUGH"}
+        self.area_pointer = area.as_pointer()
+        if self.area_pointer in self.sessions:
+            return {"CANCELLED", "PASS_THROUGH"}
+        self.window_pointer = window.as_pointer()
+        self.window_manager = context.window_manager
+        self.held = False
+        self.focused = True
+        self.timer = self.window_manager.event_timer_add(0.1, window=window)
+        self.sessions[self.area_pointer] = self
+        self.update(event)
+        self.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL", "PASS_THROUGH"}
+
+    def modal(
+        self, context: bpy.types.Context, event: bpy.types.Event
+    ) -> set["rna_enums.OperatorReturnItems"]:
+        area = self._area()
+        if (
+            self.sessions.get(self.area_pointer) is not self
+            or area is None
+            or area.type != "NODE_EDITOR"
+        ):
+            self._stop()
+            return {"CANCELLED", "PASS_THROUGH"}
+        self.update(event)
+        return {"PASS_THROUGH"}
+
+    def cancel(self, context: bpy.types.Context) -> None:
+        self._stop()
+
+
+def update_curve_modifiers(area_pointer: int, event: bpy.types.Event) -> None:
+    watcher = NODE_OT_rightangled_watch_modifiers.sessions.get(area_pointer)
+    if watcher is not None:
+        watcher.update(event)
+
+
+def curve_button_pressed(area: bpy.types.Area | None) -> bool:
+    if area is None:
+        return False
+    pointer = area.as_pointer()
+    session = curve_to_line.NODE_OT_rightangled_curve_to_line.sessions.get(
+        pointer
+    )
+    watcher = NODE_OT_rightangled_watch_modifiers.sessions.get(pointer)
+    if session is not None and session.wait_for_drag:
+        return True
+    if watcher is not None:
+        return watcher.held
+    return session is not None
+
+
+def stop_modifier_watchers() -> None:
+    for session in list(NODE_OT_rightangled_watch_modifiers.sessions.values()):
+        session._stop()
+
+
+def ensure_modifier_watchers() -> None:
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if (
+                area.type != "NODE_EDITOR"
+                or area.as_pointer()
+                in NODE_OT_rightangled_watch_modifiers.sessions
+            ):
+                continue
+            region = next(
+                (item for item in area.regions if item.type == "WINDOW"), None
+            )
+            if region is not None:
+                with bpy.context.temp_override(
+                    window=window, area=area, region=region
+                ):
+                    status = bpy.ops.node.rightangled_watch_modifiers(
+                        "INVOKE_DEFAULT"
+                    )
+                    if "RUNNING_MODAL" not in status:
+                        raise RuntimeError("Could not monitor shortcut keys")
+
+
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Sidebar Panel
 
@@ -391,7 +554,7 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
 
             bpy.app.timers.register(
                 force_redraw_node_editor_timer,
-                first_interval=REFRESH_INTERVAL * 10,
+                first_interval=REFRESH_INTERVAL,
                 persistent=True,
             )
 
@@ -429,6 +592,35 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
                 text="Horizontalize Reroutes",
                 icon_value=custom_icons["horizontalize"].icon_id,
             )
+
+        layout.separator()
+
+        operator = layout.operator(
+            "node.rightangled_curve_to_line",
+            text="Curve to Lines",
+            icon_value=custom_icons["curve_to_lines"].icon_id,
+            depress=curve_button_pressed(context.area),
+        )
+        if operator is None:
+            raise RuntimeError("Could not create Curve to Lines button")
+        operator.wait_for_drag = True
+
+        keyconfig = context.window_manager.keyconfigs.addon
+        keymap = (
+            keyconfig.keymaps.get("Node Editor")
+            if keyconfig is not None
+            else None
+        )
+        if keymap is not None:
+            for keymap_item in keymap.keymap_items:
+                if keymap_item.idname != "node.rightangled_curve_to_line":
+                    continue
+                if keymap_item.active is False:
+                    continue
+                row = layout.row()
+                row.context_pointer_set("Keymap", keymap)
+                row.prop(keymap_item, "map_type", text="")
+                row.prop(keymap_item, "type", text="", full_event=True)
 
         layout.separator()
 
@@ -495,12 +687,6 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
             )
         layout.prop(preferences, "space")
 
-        window_manager = context.window_manager
-        keyconfig = window_manager.keyconfigs.addon
-        if keyconfig is None:
-            return
-
-        keymap = keyconfig.keymaps.get("Node Editor")
         if keymap is None:
             return
 
@@ -525,6 +711,7 @@ class NODE_PT_rightangled_sidebar(bpy.types.Panel):
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Setup for Display Refreshing in the Node Editor Sidebar Panel
 
+
 def force_redraw_node_editor_timer() -> float | None:
     """Force redraw of the Node Editor area."""
     global is_refreshed
@@ -532,10 +719,12 @@ def force_redraw_node_editor_timer() -> float | None:
 
     if not is_refreshed:
         is_refreshing = False
+        stop_modifier_watchers()
 
         return None  # Stop the timer
 
     is_refreshed = False  # Reset the flag for the next refresh
+    ensure_modifier_watchers()
 
     # Refresh all Node Editor areas to update the display
     # If Refreshed, the flag is_refreshed will be set to True

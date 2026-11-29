@@ -18,7 +18,8 @@ import os
 import bpy
 import bpy.utils.previews
 
-from . import ui
+from . import curve_to_line, ui
+from .curve_to_line import NODE_OT_rightangled_curve_to_line
 from .node_geometry import (
     get_dict_list_children as get_dict_list_children,
     get_node_bottom_y as get_node_bottom_y,
@@ -51,6 +52,7 @@ from .ui import (
     NODE_MT_rightangled_space_menu,
     NODE_OT_rightangled_refresh_timer,
     NODE_OT_rightangled_show_active_info,
+    NODE_OT_rightangled_watch_modifiers,
     NODE_PT_rightangled_sidebar,
     RightAngledPreferences,
     force_redraw_node_editor_timer,
@@ -150,6 +152,7 @@ dir_icons = os.path.join(dir_addon, "icons")
 
 list_icon_files = [
     "rightangled",
+    "curve_to_lines",
     "horizontalize",
     "node_width",
     "align_top",
@@ -178,6 +181,8 @@ classes = (
     NODE_OT_rightangled_align_bottom,
     NODE_OT_rightangled_space_horizontal,
     NODE_OT_rightangled_space_vertical,
+    NODE_OT_rightangled_curve_to_line,
+    NODE_OT_rightangled_watch_modifiers,
     NODE_OT_rightangled_show_active_info,
     NODE_OT_rightangled_refresh_timer,
     NODE_MT_rightangled_align_menu,
@@ -218,6 +223,15 @@ def register() -> None:
         popup_idname = NODE_MT_rightangled_main_popup.bl_idname
         keymap_item.properties.name = popup_idname
         addon_keymaps.append((keymap, keymap_item))
+        curve_keymap_item = keymap.keymap_items.new(
+            idname="node.rightangled_curve_to_line",
+            type="RIGHTMOUSE",
+            value="PRESS",
+            shift=True,
+            ctrl=True,
+            alt=True,
+        )
+        addon_keymaps.append((keymap, curve_keymap_item))
 
     # Extend the custom property to all node classes (bpy.types.Node)
     bpy.types.Node.process_x = bpy.props.FloatProperty(
@@ -257,6 +271,9 @@ def register() -> None:
 
 
 def unregister() -> None:
+    curve_to_line.cancel_curve_modes()
+    ui.stop_modifier_watchers()
+
     # Stop the refresh process if it is still running
     ui.is_refreshed = True
     ui.is_refreshing = False

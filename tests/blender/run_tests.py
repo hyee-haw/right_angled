@@ -4,7 +4,7 @@ from pathlib import Path
 import runpy
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import bpy
 import mathutils
@@ -14,6 +14,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT.parent))
 
 import right_angled as addon
+from right_angled.operators import replace_link_source
 from right_angled.socket_location import _socket_offsets
 
 
@@ -27,6 +28,64 @@ class PreferencesTests(unittest.TestCase):
             entry.preferences = preferences
             context.preferences.addons = {addon.__name__: entry}
         return context
+
+    def test_modifier_preview_clears_on_focus_loss(self) -> None:
+        watcher = Mock()
+        watcher.held = False
+        watcher.focused = True
+        item = Mock(
+            idname="node.rightangled_curve_to_line",
+            active=True,
+            type="RIGHTMOUSE",
+            key_modifier="NONE",
+            shift=True,
+            ctrl=True,
+            alt=True,
+            oskey=False,
+        )
+        item.any = False
+        keymaps = watcher.window_manager.keyconfigs.addon.keymaps
+        keymap = keymaps.get.return_value
+        keymap.keymap_items = [item]
+        event = Mock(
+            type="MOUSEMOVE", shift=True, ctrl=True, alt=True, oskey=False
+        )
+        update = addon.ui.NODE_OT_rightangled_watch_modifiers.update
+
+        update(watcher, event)
+        self.assertTrue(watcher.held)
+        event.type = "WINDOW_DEACTIVATE"
+        update(watcher, event)
+        self.assertFalse(watcher.held)
+        event.type = "TIMER"
+        update(watcher, event)
+        self.assertFalse(watcher.held)
+        event.type = "MOUSEMOVE"
+        update(watcher, event)
+        self.assertTrue(watcher.held)
+
+    def test_shortcut_rows_have_matching_alignment(self) -> None:
+        preferences = Mock()
+        size_row, quick_row, curve_row, sidebar_row = (
+            Mock() for _ in range(4)
+        )
+        preferences.layout.row.side_effect = [
+            size_row, quick_row, curve_row, sidebar_row
+        ]
+        popup = Mock(idname="wm.call_menu")
+        popup.properties.name = addon.NODE_MT_rightangled_main_popup.bl_idname
+        curve = Mock(idname="node.rightangled_curve_to_line")
+        context = Mock()
+        keymaps = context.window_manager.keyconfigs.addon.keymaps
+        keymap = keymaps.get.return_value
+        keymap.keymap_items = [popup, curve]
+
+        addon.RightAngledPreferences.draw(preferences, context)
+
+        quick_row.prop.assert_any_call(popup, "active", text="Enable")
+        curve_row.prop.assert_any_call(curve, "active", text="Enable")
+        self.assertEqual(quick_row.alignment, "LEFT")
+        self.assertEqual(curve_row.alignment, quick_row.alignment)
 
     def test_operator_reads_the_supplied_context(self) -> None:
         preferences = Mock(spec=addon.RightAngledPreferences)
@@ -386,8 +445,179 @@ class NodeTreeTests(unittest.TestCase):
         )
         harness.set_node_position_socket_origin.assert_not_called()
 
+    def test_replace_link_source_preserves_multi_input_order(self) -> None:
+        tree = bpy.data.node_groups.new("Multi-input Test", "GeometryNodeTree")
+        assert tree is not None
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        join = tree.nodes.new("GeometryNodeJoinGeometry")
+        sources = [tree.nodes.new("GeometryNodeMeshCube") for _ in range(4)]
+        target = join.inputs["Geometry"]
+        links: list[bpy.types.NodeLink] = []
+        for node in sources[:3]:
+            link = tree.links.new(node.outputs["Mesh"], target)
+            assert link is not None
+            links.append(link)
+        links[1].is_muted = True
+        old_ids = {link.from_node: link.multi_input_sort_id for link in links}
+        unselected_pointers = (links[0].as_pointer(), links[2].as_pointer())
+
+        replacement = replace_link_source(
+            tree, links[1], sources[3].outputs[0]
+        )
+
+        self.assertTrue(replacement.is_muted)
+        self.assertEqual(replacement.multi_input_sort_id, old_ids[sources[1]])
+        self.assertEqual(links[0].multi_input_sort_id, old_ids[sources[0]])
+        self.assertEqual(links[2].multi_input_sort_id, old_ids[sources[2]])
+        self.assertEqual(
+            (links[0].as_pointer(), links[2].as_pointer()),
+            unselected_pointers,
+        )
+        self.assertIs(
+            replace_link_source(tree, replacement, sources[3].outputs[0]),
+            replacement,
+        )
+        highest = replace_link_source(tree, links[2], sources[1].outputs[0])
+        self.assertEqual(highest.multi_input_sort_id, old_ids[sources[2]])
+        self.assertEqual(replacement.multi_input_sort_id, old_ids[sources[1]])
+
+    def test_replace_link_source_rejects_non_normalized_order(self) -> None:
+        tree = bpy.data.node_groups.new("Multi-input Test", "GeometryNodeTree")
+        assert tree is not None
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        join = tree.nodes.new("GeometryNodeJoinGeometry")
+        sources = [tree.nodes.new("GeometryNodeMeshCube") for _ in range(4)]
+        target = join.inputs["Geometry"]
+        links: list[bpy.types.NodeLink] = []
+        for node in sources[:3]:
+            link = tree.links.new(node.outputs["Mesh"], target)
+            assert link is not None
+            links.append(link)
+        tree.links.remove(links[1])
+        tree.links.new(sources[1].outputs["Mesh"], target)
+        assert target.links is not None
+        before = [
+            (item.as_pointer(), item.multi_input_sort_id)
+            for item in target.links
+        ]
+
+        with self.assertRaisesRegex(ValueError, "not normalized"):
+            replace_link_source(tree, links[0], sources[3].outputs[0])
+
+        with patch.object(
+            addon.curve_to_line,
+            "_link_endpoints",
+            return_value=(
+                mathutils.Vector((0, 0)),
+                mathutils.Vector((100, 0)),
+            ),
+        ):
+            self.assertFalse(
+                addon.curve_to_line.convert_links(tree, [links[0]])
+            )
+
+        self.assertEqual(
+            [
+                (item.as_pointer(), item.multi_input_sort_id)
+                for item in target.links
+            ],
+            before,
+        )
+
 
 class AddonRegistrationTests(unittest.TestCase):
+    def test_sidebar_curve_shortcut(self) -> None:
+        addon.register()
+        self.addCleanup(addon.unregister)
+        icons = addon.ui.custom_icons
+        assert icons is not None
+        icon = icons.get("curve_to_lines")
+        assert icon is not None
+
+        context = Mock()
+        context.area = None
+        context.active_node = None
+        keymaps = context.window_manager.keyconfigs.addon.keymaps
+        keymap = keymaps.get.return_value
+        curve = Mock(idname="node.rightangled_curve_to_line")
+        other = Mock(idname="node.some_other_operator", active=True)
+        keymap.keymap_items = [other, curve]
+        preferences = Mock()
+        with (
+            patch.object(
+                addon.ui, "get_addon_preferences", return_value=preferences
+            ),
+            patch.object(addon.ui, "is_refreshing", True),
+            patch.object(addon.ui, "is_refreshed", False),
+        ):
+            for active in (True, False):
+                with self.subTest(active=active):
+                    curve.active = active
+                    panel = Mock()
+                    shortcut_row = Mock()
+                    align_row = Mock()
+                    panel.layout.row.side_effect = (
+                        [shortcut_row, align_row] if active else [align_row]
+                    )
+                    addon.NODE_PT_rightangled_sidebar.draw(panel, context)
+                    if active:
+                        panel.layout.assert_has_calls([
+                            call.operator(
+                                "node.rightangled_curve_to_line",
+                                text="Curve to Lines",
+                                icon_value=icon.icon_id,
+                                depress=False,
+                            ),
+                            call.row(),
+                            call.separator(),
+                        ])
+                        set_context = shortcut_row.context_pointer_set
+                        set_context.assert_called_once_with("Keymap", keymap)
+                        shortcut_row.prop.assert_has_calls([
+                            call(curve, "map_type", text=""),
+                            call(curve, "type", text="", full_event=True),
+                        ])
+                    else:
+                        shortcut_row.prop.assert_not_called()
+                    panel.layout.prop.assert_any_call(preferences, "width")
+
+    def test_curve_to_lines_sidebar_button_uses_custom_icon(self) -> None:
+        addon.register()
+        self.addCleanup(addon.unregister)
+        icons = addon.ui.custom_icons
+        assert icons is not None
+        icon = icons.get("curve_to_lines")
+        self.assertIsNotNone(icon)
+        assert icon is not None
+
+        panel = Mock()
+        context = Mock()
+        context.area = None
+        context.active_node = None
+        context.window_manager.keyconfigs.addon = None
+        with (
+            patch.object(
+                addon.ui, "get_addon_preferences", return_value=Mock()
+            ),
+            patch.object(addon.ui, "is_refreshing", True),
+            patch.object(addon.ui, "is_refreshed", False),
+            patch.object(addon.ui, "curve_button_pressed") as mode_enabled,
+        ):
+            for enabled in (False, True):
+                with self.subTest(enabled=enabled):
+                    mode_enabled.return_value = enabled
+                    panel.layout.reset_mock()
+                    addon.NODE_PT_rightangled_sidebar.draw(panel, context)
+                    panel.layout.operator.assert_any_call(
+                        "node.rightangled_curve_to_line",
+                        text="Curve to Lines",
+                        icon_value=icon.icon_id,
+                        depress=enabled,
+                    )
+                    self.assertTrue(
+                        panel.layout.operator.return_value.wait_for_drag
+                    )
+
     def test_register_unregister_round_trip(self) -> None:
         addon.register()
 

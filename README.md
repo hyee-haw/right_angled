@@ -8,6 +8,7 @@ This Blender add-on provides tools for creating right-angled connections between
 It includes the following features:
 
 - Right-Angle Connection
+- Curve to Lines
 - Set Uniform Node Width
 - Align Selected Nodes
 - Set Consistent Spacing Between Selected Nodes
@@ -37,6 +38,29 @@ However, if both ends of a connection are Reroute nodes,
 the result may instead become a vertical line.
 
 ![Right-Angle Connection](images/Right-Angle_Connection_1920x1080.png)
+
+### Curve to Lines
+
+Hold Shift+Ctrl+Alt and drag with the right mouse button across node links.
+Alternatively, enable **Curve to Lines** in the Right-Angled sidebar and then
+right-drag across the links. The button resets when the mouse is released;
+press it again or press Esc to cancel.
+The enabled shortcut can also be viewed and changed below the sidebar button.
+While its modifier keys are held, the sidebar button shows a pressed state.
+The indicator follows right-mouse shortcuts using Shift, Ctrl, Alt, or OS key
+modifiers; other shortcut types are not previewed before activation.
+
+Crossed links are converted into horizontal and vertical segments using
+Reroute nodes, regardless of node selection. Existing Reroute nodes may move,
+which can also change the appearance of other connected links. A connection
+that is already horizontal or vertical is left unchanged, except when it is
+part of a selected branching group or a Reroute chain being adjusted.
+
+The add-on approximates Blender's standard Reroute gesture hit testing without
+changing links during detection. The exact result may differ in some layouts
+or Blender versions. Multi-input connection order and link mute states are
+preserved. Cyclic selected Reroute chains are reported and not converted.
+Non-normalized multi-input link orders also prevent conversion.
 
 ### Horizontalize Reroutes
 
@@ -79,6 +103,7 @@ Several settings are available under Edit > Preferences... > Add-ons.
 
 - You can configure the shortcut key used to open the pop-up menu,
   or disable the shortcut entirely.
+- You can configure or disable the Curve to Lines shortcut.
 - You can hide the Node Editor's side panel.
 
 ![Preference_Popup](images/Preference_Popup_1920x1080.png)

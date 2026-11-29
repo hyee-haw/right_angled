@@ -1,12 +1,19 @@
 import math
+from collections.abc import Callable
+from typing import Literal, cast
 from unittest.mock import patch
 
 import bpy
+import mathutils
 
 import right_angled as addon
+from right_angled import curve_to_line
+from right_angled.link_intersection import crossed_links
+from right_angled.operators import replace_link_source
 
 
 MATERIAL_NAME = "Right-Angled UI Test"
+GEOMETRY_NAME = "Right-Angled UI Geometry Test"
 SOCKET_MOVEMENTS = {"source": (45.0, -35.0), "target": (-55.0, 40.0)}
 
 
@@ -66,24 +73,109 @@ def setup(case: str) -> dict:
     window = bpy.context.window
     area = max(window.screen.areas, key=lambda item: item.width * item.height)
     area.type = "NODE_EDITOR"
-    area.ui_type = "ShaderNodeTree"
+    area.ui_type = (
+        "GeometryNodeTree" if case in {
+            "curve_hit_multi_input", "curve_convert_multi"
+        }
+        else "ShaderNodeTree"
+    )
 
     obj = bpy.data.objects.get("Cube")
     if obj is None:
         raise RuntimeError("Factory startup cube is missing")
     bpy.context.view_layer.objects.active = obj
-    material = bpy.data.materials.get(MATERIAL_NAME)
-    if material is None:
-        material = bpy.data.materials.new(MATERIAL_NAME)
-        obj.data.materials.clear()
-        obj.data.materials.append(material)
-    material.use_nodes = True
-    tree = material.node_tree
+    if case in {"curve_hit_multi_input", "curve_convert_multi"}:
+        tree = bpy.data.node_groups.get(GEOMETRY_NAME)
+        if tree is None:
+            tree = bpy.data.node_groups.new(GEOMETRY_NAME, "GeometryNodeTree")
+            assert tree is not None
+            interface = tree.interface
+            assert interface is not None
+            new_socket = cast(Callable[..., object], interface.new_socket)
+            new_socket(
+                name="Geometry",
+                in_out="OUTPUT",
+                socket_type="NodeSocketGeometry",
+            )
+        modifier = obj.modifiers.get(GEOMETRY_NAME)
+        if modifier is None:
+            modifier = obj.modifiers.new(GEOMETRY_NAME, "NODES")
+        modifier.node_group = tree
+    else:
+        material = bpy.data.materials.get(MATERIAL_NAME)
+        if material is None:
+            material = bpy.data.materials.new(MATERIAL_NAME)
+            obj.data.materials.clear()
+            obj.data.materials.append(material)
+        material.use_nodes = True
+        tree = material.node_tree
     if tree is None:
-        raise RuntimeError("Test material has no node tree")
+        raise RuntimeError("Test node tree is unavailable")
     tree.nodes.clear()
 
-    if case in {
+    if case in {"curve_hit_multi_input", "curve_convert_multi"}:
+        tree.nodes.new("NodeGroupOutput")
+        target = tree.nodes.new("GeometryNodeJoinGeometry")
+        target.name = "join"
+        target.location = (300, -100)
+        for index in range(3):
+            source = tree.nodes.new("GeometryNodeMeshCube")
+            source.name = f"source{index}"
+            source.location = (-300, 100 - 200 * index)
+            tree.links.new(source.outputs[0], target.inputs[0])
+        active = target
+    elif case in {
+        "curve_hit_detection", "curve_convert_single", "curve_convert_group",
+    } or case.startswith("curve_modal_") or case == "curve_modifier_preview":
+        source = tree.nodes.new("ShaderNodeValue")
+        source.name = "source"
+        source.location = (-300, 100)
+        first = tree.nodes.new("ShaderNodeMath")
+        first.name = "first"
+        first.location = (300, -100)
+        second = tree.nodes.new("ShaderNodeMath")
+        second.name = "second"
+        second.location = (300, -350)
+        tree.links.new(source.outputs[0], first.inputs[0])
+        if case in {"curve_hit_detection", "curve_convert_group"}:
+            tree.links.new(source.outputs[0], second.inputs[0])
+        active = source
+    elif case == "curve_convert_chain":
+        chain = []
+        for name, location in (
+            ("first", (0, 0)),
+            ("second", (100, -100)),
+            ("third", (100, -200)),
+        ):
+            node = tree.nodes.new("NodeReroute")
+            node.name = name
+            node.location = location
+            chain.append(node)
+        tree.links.new(chain[0].outputs[0], chain[1].inputs[0])
+        tree.links.new(chain[1].outputs[0], chain[2].inputs[0])
+        active = chain[0]
+    elif case == "curve_convert_shared_reroute":
+        source = tree.nodes.new("ShaderNodeValue")
+        source.name = "source"
+        source.location = (-300, 100)
+        target = tree.nodes.new("ShaderNodeMath")
+        target.name = "target"
+        target.location = (300, -100)
+        first = tree.nodes.new("NodeReroute")
+        first.name = "first"
+        first.location = (200, -250)
+        second = tree.nodes.new("NodeReroute")
+        second.name = "second"
+        second.location = (200, -400)
+        unselected = tree.nodes.new("ShaderNodeMath")
+        unselected.name = "unselected"
+        unselected.location = (500, -500)
+        tree.links.new(source.outputs[0], target.inputs[0])
+        tree.links.new(source.outputs[0], first.inputs[0])
+        tree.links.new(first.outputs[0], second.inputs[0])
+        tree.links.new(first.outputs[0], unselected.inputs[0])
+        active = source
+    elif case in {
         "right_angle",
         "right_angle_reroute_chain",
         "socket_location",
@@ -177,8 +269,11 @@ def setup(case: str) -> dict:
     tree.nodes.active = active
 
     region = next(region for region in area.regions if region.type == "WINDOW")
-    with bpy.context.temp_override(window=window, area=area, region=region):
-        bpy.ops.node.view_all()
+    with bpy.context.temp_override(
+        window=window, area=area, region=region
+    ):
+        if case not in {"curve_hit_multi_input", "curve_convert_multi"}:
+            bpy.ops.node.view_all()
     area.tag_redraw()
     return {"case": case}
 
@@ -191,7 +286,10 @@ def get_context() -> tuple[
         area for area in window.screen.areas if area.type == "NODE_EDITOR"
     )
     region = next(region for region in area.regions if region.type == "WINDOW")
-    tree = bpy.data.materials[MATERIAL_NAME].node_tree
+    if area.ui_type == "GeometryNodeTree":
+        tree = bpy.data.node_groups[GEOMETRY_NAME]
+    else:
+        tree = bpy.data.materials[MATERIAL_NAME].node_tree
     if tree is None:
         raise RuntimeError("Test material has no node tree")
     return window, area, region, tree
@@ -212,13 +310,485 @@ def ready() -> dict:
     }
 
 
+def check_curve_hit_detection(
+    region: bpy.types.Region, tree: bpy.types.NodeTree
+) -> None:
+    preferences = bpy.context.preferences.view
+    smooth_view = preferences.smooth_view
+    try:
+        preferences.smooth_view = 0
+        bpy.ops.node.view_all()
+    finally:
+        preferences.smooth_view = smooth_view
+    theme = bpy.context.preferences.themes[0].node_editor
+    old_curving = theme.noodle_curving
+    scale = addon.ui_scale()
+    paths: list[tuple[tuple[float, float], tuple[float, float]]] = [
+        ((-50, 200), (-50, -600)),
+        ((-250, -50), (400, -50)),
+        ((-250, -250), (400, -250)),
+        ((-600, 400), (-500, 300)),
+    ]
+    if tree.bl_idname == "GeometryNodeTree":
+        position = addon.get_socket_location(tree.nodes["join"].inputs[0])
+        for offset in (-5.0, 0.0, 5.0):
+            paths.append(
+                (
+                    (position.x - 5, position.y + offset - 2),
+                    (position.x - 5, position.y + offset + 2),
+                )
+            )
+    try:
+        for curving in (0, 5, 10):
+            theme.noodle_curving = curving
+            for path in paths:
+                region_path = [
+                    cast(
+                        tuple[int, int],
+                        region.view2d.view_to_region(
+                            x * scale, y * scale, clip=False
+                        ),
+                    )
+                    for x, y in path
+                ]
+                predicted = {
+                    link.as_pointer()
+                    for link in crossed_links(
+                        bpy.context, region, tree, region_path
+                    )
+                }
+                original_nodes = set(tree.nodes)
+                original = {
+                    link.as_pointer(): (link, link.from_socket)
+                    for link in tree.links
+                }
+                add_reroute = cast(
+                    Callable[..., set[str]], bpy.ops.node.add_reroute
+                )
+                status = add_reroute(
+                    "EXEC_DEFAULT",
+                    path=[
+                        {"name": str(index), "time": float(index), "loc": loc}
+                        for index, loc in enumerate(region_path)
+                    ],
+                )
+                assert status == {"FINISHED"}, status
+                actual = {
+                    pointer
+                    for pointer, (link, source) in original.items()
+                    if link.from_socket != source
+                }
+                assert actual == predicted, (
+                    curving, path, predicted, actual
+                )
+                if curving == 5 and path in paths[4:]:
+                    assert len(actual) == 1, (path, actual)
+                for pointer in actual:
+                    link, source = original[pointer]
+                    assert source is not None
+                    replace_link_source(tree, link, source)
+                for node in set(tree.nodes) - original_nodes:
+                    tree.nodes.remove(node)
+    finally:
+        theme.noodle_curving = old_curving
+
+
+def check_curve_conversion(case: str, tree: bpy.types.NodeTree) -> None:
+    selected = {node: node.select for node in tree.nodes}
+    active = tree.nodes.active
+    before_nodes = set(tree.nodes)
+    if case == "curve_convert_chain":
+        assert curve_to_line.convert_links(tree, list(tree.links))
+        assert tree.nodes["first"].location_absolute.x == 0
+        assert tree.nodes["second"].location_absolute.x == 0
+        assert tree.nodes["third"].location_absolute.x == 0
+        assert set(tree.nodes) == before_nodes
+    elif case == "curve_convert_shared_reroute":
+        untouched = next(
+            link for link in tree.links
+            if link.to_node is not None and link.to_node.name == "unselected"
+        )
+        untouched_pointer = untouched.as_pointer()
+        links = [link for link in tree.links if link != untouched]
+        source_pos = addon.get_socket_location(tree.nodes["source"].outputs[0])
+        target_pos = addon.get_socket_location(tree.nodes["target"].inputs[0])
+        shared_x = min(
+            (source_pos.x + target_pos.x) / 2,
+            tree.nodes["first"].location_absolute.x,
+        )
+        assert curve_to_line.convert_links(tree, links)
+        assert len(set(tree.nodes) - before_nodes) == 2
+        assert abs(tree.nodes["first"].location_absolute.x - shared_x) < 0.01
+        assert abs(tree.nodes["second"].location_absolute.x - shared_x) < 0.01
+        assert untouched.as_pointer() == untouched_pointer
+        assert untouched.from_node == tree.nodes["first"]
+    elif case == "curve_convert_multi":
+        target = tree.nodes["join"].inputs[0]
+        links = target.links
+        assert links is not None
+        chosen = next(link for link in links if link.multi_input_sort_id == 1)
+        chosen.is_muted = True
+        other_links = [
+            (link.as_pointer(), link.multi_input_sort_id)
+            for link in links if link != chosen
+        ]
+        assert curve_to_line.convert_links(tree, [chosen])
+        links = target.links
+        assert links is not None
+        replacement = next(
+            link for link in links if link.multi_input_sort_id == 1
+        )
+        assert replacement.is_muted
+        assert sorted(
+            (link.as_pointer(), link.multi_input_sort_id)
+            for link in links if link != replacement
+        ) == sorted(other_links)
+        assert len(set(tree.nodes) - before_nodes) == 2
+    else:
+        links = list(tree.links)
+        endpoints = [
+            curve_to_line._link_endpoints(link) for link in links
+        ]
+        if case == "curve_convert_single":
+            with patch.object(
+                curve_to_line,
+                "_link_endpoints",
+                return_value=(
+                    mathutils.Vector((0, 0)),
+                    mathutils.Vector((100, 0)),
+                ),
+            ):
+                assert not curve_to_line.convert_links(tree, links)
+            assert links[0].as_pointer() == next(iter(tree.links)).as_pointer()
+            assert set(tree.nodes) == before_nodes
+        else:
+            with patch.object(
+                curve_to_line,
+                "_link_endpoints",
+                return_value=(
+                    mathutils.Vector((0, 0)),
+                    mathutils.Vector((100, 0)),
+                ),
+            ):
+                assert not curve_to_line.convert_links(tree, links)
+            assert set(tree.nodes) == before_nodes
+            original_new_link = curve_to_line._new_link
+            calls = 0
+
+            def failing_new_link(*args):
+                nonlocal calls
+                calls += 1
+                if calls == 3:
+                    raise RuntimeError("Injected link creation failure")
+                return original_new_link(*args)
+
+            original_pairs = {
+                (link.from_socket, link.to_socket) for link in links
+            }
+            with patch.object(
+                curve_to_line, "_new_link", side_effect=failing_new_link
+            ):
+                try:
+                    curve_to_line.convert_links(tree, links)
+                except RuntimeError as error:
+                    assert str(error) == "Injected link creation failure"
+                else:
+                    raise AssertionError("Expected link creation failure")
+            assert set(tree.nodes) == before_nodes
+            assert {
+                (link.from_socket, link.to_socket) for link in tree.links
+            } == original_pairs
+            links = list(tree.links)
+        assert curve_to_line.convert_links(tree, links)
+        new_nodes = set(tree.nodes) - before_nodes
+        assert len(new_nodes) == len(links) + 1
+        expected_x = min((start.x + end.x) / 2 for start, end in endpoints)
+        source_links = tree.nodes["source"].outputs[0].links
+        assert source_links is not None and len(source_links) == 1
+        shared = source_links[0].to_node
+        assert shared is not None
+        assert abs(shared.location_absolute.x - expected_x) < 0.01
+        for _, end in endpoints:
+            assert any(
+                abs(node.location_absolute.x - expected_x) < 0.01
+                and abs(node.location_absolute.y - end.y) < 0.01
+                for node in new_nodes
+            )
+        assert abs(shared.location_absolute.y - endpoints[0][0].y) < 0.01
+    assert tree.nodes.active == active
+    assert all(node.select == value for node, value in selected.items())
+
+
+def prepare_curve_modal(
+    case: str, region: bpy.types.Region, tree: bpy.types.NodeTree
+) -> dict:
+    preferences = bpy.context.preferences.view
+    smooth_view = preferences.smooth_view
+    try:
+        preferences.smooth_view = 0
+        bpy.ops.node.view_all()
+    finally:
+        preferences.smooth_view = smooth_view
+    link = next(iter(tree.links))
+    start, end = curve_to_line._link_endpoints(link)
+    scale = addon.ui_scale()
+    x = (start.x + end.x) / 2 * scale
+    bounds = (max(start.y, end.y) + 60, min(start.y, end.y) - 60)
+    path = []
+    for y in bounds:
+        point = cast(
+            tuple[int, int],
+            region.view2d.view_to_region(x, y * scale, clip=False),
+        )
+        local_x = min(max(point[0], 1), region.width - 2)
+        local_y = min(max(point[1], 1), region.height - 2)
+        path.append((local_x + region.x, local_y + region.y))
+    assert all(
+        region.x <= x < region.x + region.width
+        and region.y <= y < region.y + region.height
+        for x, y in path
+    ), path
+    local_path = [(x - region.x, y - region.y) for x, y in path]
+    assert len(crossed_links(bpy.context, region, tree, local_path)) == 1, (
+        path, local_path
+    )
+    if case == "curve_modal_miss":
+        for x, y in (
+            (10, 10), (region.width - 30, 10),
+            (10, region.height - 30),
+            (region.width - 30, region.height - 30),
+        ):
+            local_path = [(x, y), (x + 10, y + 10)]
+            if not crossed_links(bpy.context, region, tree, local_path):
+                path = [(x + region.x, y + region.y)
+                        for x, y in local_path]
+                break
+        else:
+            raise RuntimeError("Could not find a path away from links")
+    if case != "curve_modal_direct":
+        if case == "curve_modal_undo":
+            assert bpy.ops.ed.undo_push(message="Before Curve to Lines") == {
+                "FINISHED"
+            }
+        status = bpy.ops.node.rightangled_curve_to_line(
+            "INVOKE_DEFAULT", case == "curve_modal_undo", wait_for_drag=True
+        )
+        assert status == {"RUNNING_MODAL"}, status
+        assert curve_to_line.is_curve_mode_enabled(bpy.context.area)
+        if case == "curve_modal_toggle":
+            status = bpy.ops.node.rightangled_curve_to_line(
+                "INVOKE_DEFAULT", wait_for_drag=True
+            )
+            assert status == {"CANCELLED"}, status
+            assert not curve_to_line.is_curve_mode_enabled(bpy.context.area)
+        elif case == "curve_modal_unregister":
+            addon.ui.ensure_modifier_watchers()
+            assert addon.ui.NODE_OT_rightangled_watch_modifiers.sessions
+            addon.unregister()
+            assert not curve_to_line.NODE_OT_rightangled_curve_to_line.sessions
+            assert not addon.ui.NODE_OT_rightangled_watch_modifiers.sessions
+            addon.register()
+    snapshot = {
+        "path": path,
+        "node_count": len(tree.nodes),
+        "selection": {node.name: node.select for node in tree.nodes},
+        "active": tree.nodes.active.name if tree.nodes.active else None,
+    }
+    if case == "curve_modal_area":
+        area = bpy.context.area
+        assert area is not None
+        addon.ui.ensure_modifier_watchers()
+        snapshot["area_pointer"] = area.as_pointer()
+        area.type = "VIEW_3D"
+    return snapshot
+
+
+def prepare_modifier_preview(tree: bpy.types.NodeTree) -> dict:
+    window, area, region, _ = get_context()
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        addon.ui.is_refreshed = True
+        assert (
+            addon.ui.force_redraw_node_editor_timer()
+            == addon.ui.REFRESH_INTERVAL
+        )
+    watchers = addon.ui.NODE_OT_rightangled_watch_modifiers.sessions
+    assert area.as_pointer() in watchers
+    shortcut = next(
+        item for _, item in addon.addon_keymaps
+        if item.idname == "node.rightangled_curve_to_line"
+    )
+    return {
+        "shortcut": shortcut,
+        "node_count": len(tree.nodes),
+        "selection": {node.name: node.select for node in tree.nodes},
+    }
+
+
+def step_modifier_preview(stage: int, snapshot: dict) -> bool:
+    window, area, region, tree = get_context()
+    shortcut = snapshot["shortcut"]
+    x = region.x + region.width // 2
+    y = region.y + region.height // 2
+    if stage == 0:
+        assert not addon.ui.curve_button_pressed(area)
+        event = ("LEFT_CTRL", "PRESS", True, False, False)
+    elif stage == 1:
+        assert not addon.ui.curve_button_pressed(area)
+        event = ("LEFT_SHIFT", "PRESS", True, True, False)
+    elif stage == 2:
+        assert not addon.ui.curve_button_pressed(area)
+        event = ("LEFT_ALT", "PRESS", True, True, True)
+    elif stage == 3:
+        assert addon.ui.curve_button_pressed(area)
+        with bpy.context.temp_override(
+            window=window, area=area, region=region
+        ):
+            status = bpy.ops.node.rightangled_curve_to_line("INVOKE_DEFAULT")
+        assert status == {"RUNNING_MODAL"}
+        event = ("LEFT_ALT", "RELEASE", True, True, False)
+    elif stage == 4:
+        assert not addon.ui.curve_button_pressed(area)
+        curve_to_line.cancel_curve_modes()
+        with bpy.context.temp_override(
+            window=window, area=area, region=region
+        ):
+            status = bpy.ops.node.rightangled_curve_to_line(
+                "INVOKE_DEFAULT", wait_for_drag=True
+            )
+        assert status == {"RUNNING_MODAL"}
+        assert addon.ui.curve_button_pressed(area)
+        shortcut.shift = False
+        shortcut.alt = False
+        event = ("LEFT_SHIFT", "RELEASE", True, False, False)
+    elif stage == 5:
+        assert addon.ui.curve_button_pressed(area)
+        curve_to_line.cancel_curve_modes()
+        assert addon.ui.curve_button_pressed(area)
+        shortcut.active = False
+        return False
+    elif stage == 6:
+        assert not addon.ui.curve_button_pressed(area)
+        shortcut.active = True
+        shortcut.shift = True
+        shortcut.alt = True
+        event = ("LEFT_CTRL", "RELEASE", False, False, False)
+    else:
+        assert not addon.ui.curve_button_pressed(area)
+        assert len(tree.nodes) == snapshot["node_count"]
+        assert {
+            name: tree.nodes[name].select for name in snapshot["selection"]
+        } == snapshot["selection"]
+        addon.ui.stop_modifier_watchers()
+        assert not addon.ui.NODE_OT_rightangled_watch_modifiers.sessions
+        return True
+    event_type, value, ctrl, shift, alt = event
+    window.event_simulate(
+        type=event_type, value=value, x=x, y=y,
+        ctrl=ctrl, shift=shift, alt=alt,
+    )
+    return False
+
+
+def send_curve_mouse(
+    case: str, phase: str, snapshot: dict
+) -> None:
+    window, area, region, _ = get_context()
+    if case == "curve_modal_direct" and phase == "move":
+        with bpy.context.temp_override(
+            window=window, area=area, region=region
+        ):
+            status = bpy.ops.node.rightangled_curve_to_line("INVOKE_DEFAULT")
+        assert status == {"RUNNING_MODAL"}, status
+    start, end = snapshot["path"]
+    point = end if phase in {"move", "release"} else start
+    events: dict[
+        str,
+        tuple[
+            Literal["MOUSEMOVE", "RIGHTMOUSE", "ESC"],
+            Literal["NOTHING", "PRESS", "RELEASE"],
+        ],
+    ] = {
+        "start": ("MOUSEMOVE", "NOTHING"),
+        "press": ("RIGHTMOUSE", "PRESS"),
+        "move": ("MOUSEMOVE", "NOTHING"),
+        "release": ("RIGHTMOUSE", "RELEASE"),
+    }
+    event_type, value = events[phase]
+    if case == "curve_modal_cancel" and phase == "press":
+        event_type, value = "ESC", "PRESS"
+    modifiers = case == "curve_modal_direct"
+    window.event_simulate(
+        type=event_type,
+        value=value,
+        x=point[0],
+        y=point[1],
+        shift=modifiers,
+        ctrl=modifiers,
+        alt=modifiers,
+    )
+
+
+def check_curve_modal(case: str, snapshot: dict) -> bool:
+    window, area, region, tree = get_context()
+    if curve_to_line.is_curve_mode_enabled(area):
+        return False
+    expected_new = 2 if case in {
+        "curve_modal_button", "curve_modal_direct", "curve_modal_undo"
+    } else 0
+    assert len(tree.nodes) == snapshot["node_count"] + expected_new
+    assert {
+        name: tree.nodes[name].select for name in snapshot["selection"]
+    } == snapshot["selection"]
+    active = tree.nodes.active.name if tree.nodes.active else None
+    assert active == snapshot["active"]
+    if case == "curve_modal_undo":
+        with bpy.context.temp_override(
+            window=window, area=area, region=region
+        ):
+            assert bpy.ops.ed.undo() == {"FINISHED"}
+        restored = bpy.data.materials[MATERIAL_NAME].node_tree
+        assert restored is not None
+        assert len(restored.nodes) == snapshot["node_count"]
+        assert {
+            name: restored.nodes[name].select
+            for name in snapshot["selection"]
+        } == snapshot["selection"]
+    return True
+
+
+def check_curve_area(snapshot: dict) -> bool:
+    if curve_to_line.NODE_OT_rightangled_curve_to_line.sessions:
+        return False
+    if addon.ui.NODE_OT_rightangled_watch_modifiers.sessions:
+        return False
+    window = bpy.context.window
+    area = next(
+        item for item in window.screen.areas
+        if item.as_pointer() == snapshot["area_pointer"]
+    )
+    tree = bpy.data.materials[MATERIAL_NAME].node_tree
+    assert tree is not None
+    assert len(tree.nodes) == snapshot["node_count"]
+    area.type = "NODE_EDITOR"
+    area.ui_type = "ShaderNodeTree"
+    return True
+
+
 def run(case: str) -> dict:
     window, area, region, tree = get_context()
     nodes = tree.nodes
     preferences = bpy.context.preferences.addons["right_angled"].preferences
     result: dict[str, object] = {"case": case}
     with bpy.context.temp_override(window=window, area=area, region=region):
-        if case == "right_angle":
+        if case in {"curve_hit_detection", "curve_hit_multi_input"}:
+            check_curve_hit_detection(region, tree)
+        elif case.startswith("curve_convert_"):
+            check_curve_conversion(case, tree)
+        elif case.startswith("curve_modal_"):
+            result["modal_snapshot"] = prepare_curve_modal(case, region, tree)
+        elif case == "curve_modifier_preview":
+            result["modal_snapshot"] = prepare_modifier_preview(tree)
+        elif case == "right_angle":
             selected_nodes = bpy.context.selected_nodes
             assert selected_nodes is not None
             selected = {node.name for node in selected_nodes}
@@ -478,6 +1048,18 @@ def run(case: str) -> dict:
                 and item.properties.name
                 == addon.NODE_MT_rightangled_main_popup.bl_idname
                 for _, item in addon.addon_keymaps
+            )
+            curve_shortcut = next(
+                item for _, item in addon.addon_keymaps
+                if item.idname == "node.rightangled_curve_to_line"
+            )
+            assert curve_shortcut.type == "RIGHTMOUSE"
+            assert curve_shortcut.value == "PRESS"
+            assert curve_shortcut.key_modifier == "NONE"
+            assert (
+                curve_shortcut.shift
+                and curve_shortcut.ctrl
+                and curve_shortcut.alt
             )
             preferences.enable_sidebar = True
             assert addon.NODE_PT_rightangled_sidebar.poll(bpy.context)

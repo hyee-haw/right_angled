@@ -53,10 +53,18 @@ checks allow a two-unit tolerance for Blender's UI layout rounding.
 They also check icon availability, the add-on shortcut, sidebar visibility
 preferences, and the refresh timer's shared state.
 
-The tests call Blender operators with a Node Editor context; they do not
-simulate mouse clicks, menu navigation, or keyboard shortcuts, or compare
-screenshots. The Undo test explicitly pushes checkpoints before and after the
-operation; it does not verify automatic Undo entries from user interaction.
+Curve to Lines tests compare crossing results with Blender's Reroute operator
+for several curve settings, including individual multi-input links. They test
+conversion, rollback, chained Reroutes, selection, and multi-input ordering.
+The runner enables Blender's event simulation to exercise modal dragging,
+cancellation, no-hit gestures, add-on cleanup, and a one-step Undo. The modal
+operator is invoked directly in these tests: actual shortcut dispatch, sidebar
+button clicks, menu navigation, and screenshots are not tested.
+Modifier-preview tests exercise key press and release events, changed and
+disabled shortcuts, manual button mode, and cleanup when an area is changed.
+
+The older right-angle Undo test explicitly pushes checkpoints before and after
+the operation; it does not verify automatic Undo entries from user interaction.
 They do not cover every node configuration or UI scale. Continue manual checks
 for those cases and use the background tests for older supported Blender
 versions.

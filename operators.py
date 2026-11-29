@@ -36,6 +36,58 @@ if TYPE_CHECKING:
 NDIGITS: int = 0
 
 
+def replace_link_source(
+    tree: bpy.types.NodeTree,
+    link: bpy.types.NodeLink,
+    source: bpy.types.NodeSocket,
+) -> bpy.types.NodeLink:
+    """Replace an output, preserving the input order and mute state."""
+    if link.id_data != tree or source.id_data != tree or not source.is_output:
+        raise ValueError("The link and output must belong to the node tree")
+
+    old_source = link.from_socket
+    target = link.to_socket
+    if old_source is None or target is None:
+        raise ValueError("The link must have both endpoints")
+    if source == old_source:
+        return link
+
+    muted = link.is_muted
+    displaced = None
+    if target.is_multi_input:
+        socket_links = target.links
+        if socket_links is None:
+            raise RuntimeError("Multi-input links are unavailable")
+        connected = list(socket_links)
+        ids = sorted(item.multi_input_sort_id for item in connected)
+        if ids != list(range(len(connected))):
+            raise ValueError("Multi-input link order is not normalized")
+        displaced = max(connected, key=lambda item: item.multi_input_sort_id)
+        if displaced == link:
+            displaced = None
+        else:
+            link.swap_multi_input_sort_id(displaced)
+
+    tree.links.remove(link)
+    try:
+        replacement = tree.links.new(source, target, verify_limits=False)
+        if replacement is None:
+            raise RuntimeError("Could not create the replacement link")
+    except Exception:
+        restored = tree.links.new(old_source, target, verify_limits=False)
+        if restored is None:
+            raise RuntimeError("Could not restore the original link")
+        restored.is_muted = muted
+        if displaced is not None:
+            restored.swap_multi_input_sort_id(displaced)
+        raise
+
+    replacement.is_muted = muted
+    if displaced is not None:
+        replacement.swap_multi_input_sort_id(displaced)
+    return replacement
+
+
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
 # Base Operator for Right-Angled Node Connection
 class BaseOperator(bpy.types.Operator):

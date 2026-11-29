@@ -37,6 +37,7 @@ deadline = time.monotonic() + 60
 last_measurement: dict | None = None
 socket_initial: dict | None = None
 spacing_snapshot: dict | None = None
+modal_snapshot: dict | None = None
 
 
 def finish(status: str, error: str | None = None) -> None:
@@ -62,6 +63,7 @@ def step() -> float | None:
     global last_measurement
     global socket_initial
     global spacing_snapshot
+    global modal_snapshot
 
     try:
         if time.monotonic() > deadline:
@@ -96,10 +98,57 @@ def step() -> float | None:
             state["phase"] = "run"
             deadline = time.monotonic() + 15
             return 0.2
-        if not cases["ready"]()["ready"]:
+        if state["phase"].startswith("modal_"):
+            if modal_snapshot is None:
+                raise RuntimeError("Modal test state is missing")
+            phase = state["phase"].removeprefix("modal_")
+            if phase == "area_check":
+                if not cases["check_curve_area"](modal_snapshot):
+                    return 0.2
+                state["phase"] = "modal_check"
+            elif phase == "check":
+                if not cases["check_curve_modal"](case, modal_snapshot):
+                    return 0.2
+            else:
+                cases["send_curve_mouse"](case, phase, modal_snapshot)
+                state["phase"] = {
+                    "start": "modal_press",
+                    "press": "modal_move",
+                    "move": "modal_release",
+                    "release": "modal_check",
+                }[phase]
+                if (
+                    phase == "start"
+                    and case in {
+                        "curve_modal_toggle", "curve_modal_unregister"
+                    }
+                ) or (phase == "press" and case == "curve_modal_cancel"):
+                    state["phase"] = "modal_check"
+                return 0.2
+        elif state["phase"].startswith("modifier_"):
+            if modal_snapshot is None:
+                raise RuntimeError("Modifier test state is missing")
+            stage = int(state["phase"].removeprefix("modifier_"))
+            if not cases["step_modifier_preview"](stage, modal_snapshot):
+                state["phase"] = f"modifier_{stage + 1}"
+                return 0.2
+        elif not cases["ready"]()["ready"]:
             return 0.2
         if state["phase"] == "run":
             result = cases["run"](case)
+            if case == "curve_modifier_preview":
+                modal_snapshot = result["modal_snapshot"]
+                state["phase"] = "modifier_0"
+                deadline = time.monotonic() + 15
+                return 0.2
+            if case.startswith("curve_modal_"):
+                modal_snapshot = result["modal_snapshot"]
+                state["phase"] = (
+                    "modal_area_check" if case == "curve_modal_area"
+                    else "modal_start"
+                )
+                deadline = time.monotonic() + 15
+                return 0.2
             if case in {"right_angle", "right_angle_reroute_chain"}:
                 state["phase"] = "alignment"
                 deadline = time.monotonic() + 15
@@ -117,6 +166,10 @@ def step() -> float | None:
                 state["phase"] = "spacing_redraw"
                 deadline = time.monotonic() + 15
                 return 0.2
+        elif state["phase"] == "modal_check":
+            pass
+        elif state["phase"].startswith("modifier_"):
+            pass
         elif state["phase"] == "alignment":
             check = (
                 "reroute_chain_alignment"
@@ -146,6 +199,7 @@ def step() -> float | None:
         last_measurement = None
         socket_initial = None
         spacing_snapshot = None
+        modal_snapshot = None
         if state["index"] == len(case_names):
             finish("ok")
             return None
