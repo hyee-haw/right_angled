@@ -34,10 +34,11 @@ nonzero exit code. The runner closes its own Blender process and removes its
 temporary user and recovery files when it exits. Do not interact with the test
 window while it runs.
 
-The cases check right-angle connections through one or two linked reroutes,
-preservation of
-selection during traversal and after injected failures, postprocessing of
-unvisited nodes, alignment of a selected frame and child, horizontal and
+The cases check right-angle connections through linked reroutes, a branching
+cycle, conflicting constraints, multi-input connections, and nodes in a
+frame. They check selection after injected failures and postprocessing of
+unvisited nodes without moving unselected reroutes. They also check alignment
+of a selected frame and child, horizontal and
 vertical spacing, uniform node width, and error reporting without node changes
 when preferences are unavailable. Spacing cases cover rounded coordinate
 groups with differing dimensions, reroutes, and selected nested frames with
@@ -50,6 +51,8 @@ They compare input and output socket
 coordinates with the nodes' edges and bounds, then verify that both sockets
 follow their nodes after movement and redraw. Socket position and alignment
 checks allow a two-unit tolerance for Blender's UI layout rounding.
+The branching cycle uses a three-unit tolerance: in Blender 5.3, the
+Separate XYZ input's measured offset changed by 2.4 units after movement.
 They also check icon availability, the add-on shortcut, sidebar visibility
 preferences, and the refresh timer's shared state.
 

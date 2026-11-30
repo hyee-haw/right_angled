@@ -75,7 +75,8 @@ def setup(case: str) -> dict:
     area.type = "NODE_EDITOR"
     area.ui_type = (
         "GeometryNodeTree" if case in {
-            "curve_hit_multi_input", "curve_convert_multi"
+            "curve_hit_multi_input", "curve_convert_multi",
+            "right_angle_multi_input",
         }
         else "ShaderNodeTree"
     )
@@ -84,7 +85,10 @@ def setup(case: str) -> dict:
     if obj is None:
         raise RuntimeError("Factory startup cube is missing")
     bpy.context.view_layer.objects.active = obj
-    if case in {"curve_hit_multi_input", "curve_convert_multi"}:
+    if case in {
+        "curve_hit_multi_input", "curve_convert_multi",
+        "right_angle_multi_input",
+    }:
         tree = bpy.data.node_groups.get(GEOMETRY_NAME)
         if tree is None:
             tree = bpy.data.node_groups.new(GEOMETRY_NAME, "GeometryNodeTree")
@@ -113,7 +117,10 @@ def setup(case: str) -> dict:
         raise RuntimeError("Test node tree is unavailable")
     tree.nodes.clear()
 
-    if case in {"curve_hit_multi_input", "curve_convert_multi"}:
+    if case in {
+        "curve_hit_multi_input", "curve_convert_multi",
+        "right_angle_multi_input",
+    }:
         tree.nodes.new("NodeGroupOutput")
         target = tree.nodes.new("GeometryNodeJoinGeometry")
         target.name = "join"
@@ -124,6 +131,55 @@ def setup(case: str) -> dict:
             source.location = (-300, 100 - 200 * index)
             tree.links.new(source.outputs[0], target.inputs[0])
         active = target
+    elif case == "right_angle_conflict":
+        source = tree.nodes.new("ShaderNodeValue")
+        source.name = "source"
+        source.location = (-300, 100)
+        active = tree.nodes.new("ShaderNodeMath")
+        active.name = "active"
+        active.location = (300, -100)
+        tree.links.new(source.outputs[0], active.inputs[0])
+        tree.links.new(source.outputs[0], active.inputs[1])
+    elif case == "right_angle_branch_cycle":
+        source = tree.nodes.new("ShaderNodeCombineXYZ")
+        source.name = "source"
+        source.location = (-600, -120)
+        root = tree.nodes.new("NodeReroute")
+        root.name = "root"
+        root.location = (-350, -150)
+        left = tree.nodes.new("NodeReroute")
+        left.name = "left"
+        left.location = (-350, -250)
+        upper_left = tree.nodes.new("NodeReroute")
+        upper_left.name = "upper_left"
+        upper_left.location = (-350, 50)
+        first = tree.nodes.new("NodeReroute")
+        first.name = "first"
+        first.location = (200, -250)
+        second = tree.nodes.new("NodeReroute")
+        second.name = "second"
+        second.location = (200, -50)
+        upper = tree.nodes.new("ShaderNodeSeparateXYZ")
+        upper.name = "upper"
+        upper.location = (0, 220)
+        lower = tree.nodes.new("ShaderNodeSeparateXYZ")
+        lower.name = "lower"
+        lower.location = (0, -250)
+        active = tree.nodes.new("ShaderNodeMath")
+        active.name = "active"
+        active.location = (400, 80)
+        for from_node, to_node, input_index in (
+            (source, root, 0),
+            (upper_left, upper, 0),
+            (left, lower, 0),
+            (lower, first, 0),
+            (upper, active, 0),
+            (second, active, 1),
+            (root, upper_left, 0),
+            (root, left, 0),
+            (first, second, 0),
+        ):
+            tree.links.new(from_node.outputs[0], to_node.inputs[input_index])
     elif case in {
         "curve_hit_detection", "curve_convert_single", "curve_convert_group",
     } or case.startswith("curve_modal_") or case == "curve_modifier_preview":
@@ -177,6 +233,7 @@ def setup(case: str) -> dict:
         active = source
     elif case in {
         "right_angle",
+        "right_angle_frame",
         "right_angle_reroute_chain",
         "socket_location",
         "right_angle_remaining",
@@ -195,6 +252,14 @@ def setup(case: str) -> dict:
         target.name = "target"
         target.location = (300, -200)
         tree.links.new(source.outputs[0], reroute.inputs[0])
+        if case == "right_angle_frame":
+            frame = tree.nodes.new("NodeFrame")
+            frame.name = "frame"
+            frame.location = (-400, 200)
+            source.parent = frame
+            source.location = (100, -100)
+            target.parent = frame
+            target.location = (700, -400)
         if case == "right_angle_reroute_chain":
             second = tree.nodes.new("NodeReroute")
             second.name = "reroute_second"
@@ -219,6 +284,12 @@ def setup(case: str) -> dict:
             extra_reroute.name = "unselected_reroute"
             extra_reroute.location = (100, -600)
             tree.links.new(disconnected.outputs[0], extra_reroute.inputs[0])
+            selected_reroute = tree.nodes.new("NodeReroute")
+            selected_reroute.name = "selected_reroute"
+            selected_reroute.location = (200, -700)
+            tree.links.new(
+                disconnected.outputs[0], selected_reroute.inputs[0]
+            )
     elif case == "frame_alignment":
         active = tree.nodes.new("ShaderNodeValue")
         active.name = "active"
@@ -272,7 +343,10 @@ def setup(case: str) -> dict:
     with bpy.context.temp_override(
         window=window, area=area, region=region
     ):
-        if case not in {"curve_hit_multi_input", "curve_convert_multi"}:
+        if case not in {
+            "curve_hit_multi_input", "curve_convert_multi",
+            "right_angle_multi_input",
+        }:
             bpy.ops.node.view_all()
     area.tag_redraw()
     return {"case": case}
@@ -788,11 +862,15 @@ def run(case: str) -> dict:
             result["modal_snapshot"] = prepare_curve_modal(case, region, tree)
         elif case == "curve_modifier_preview":
             result["modal_snapshot"] = prepare_modifier_preview(tree)
-        elif case == "right_angle":
+        elif case in {"right_angle", "right_angle_frame"}:
             selected_nodes = bpy.context.selected_nodes
             assert selected_nodes is not None
             selected = {node.name for node in selected_nodes}
-            assert selected == {"source", "reroute", "target"}, selected
+            expected = {"source", "reroute", "target"}
+            if case == "right_angle_frame":
+                expected.add("frame")
+            assert selected == expected, selected
+            initial_active = nodes["source"].location_absolute.copy()
             before = nodes["target"].location.copy()
             unselected_before = nodes["unselected"].location.copy()
             status = bpy.ops.node.rightangled_rightangle_connection()
@@ -803,6 +881,36 @@ def run(case: str) -> dict:
             assert nodes.active == nodes["source"]
             assert nodes["target"].location != before
             assert nodes["unselected"].location == unselected_before
+            result["active_absolute"] = (initial_active.x, initial_active.y)
+        elif case == "right_angle_multi_input":
+            positions = {node.name: node.location.copy() for node in nodes}
+            status = bpy.ops.node.rightangled_rightangle_connection()
+            assert status == {"FINISHED"}, status
+            assert nodes.active == nodes["join"]
+            for node in nodes:
+                assert node.location == positions[node.name]
+        elif case == "right_angle_conflict":
+            positions = {node.name: node.location.copy() for node in nodes}
+            selected = {node.name for node in nodes if node.select}
+            try:
+                status = bpy.ops.node.rightangled_rightangle_connection()
+            except RuntimeError as exc:
+                assert "Cannot align" in str(exc), str(exc)
+            else:
+                assert status == {"CANCELLED"}, status
+            assert {node.name for node in nodes if node.select} == selected
+            assert nodes.active == nodes["active"]
+            for node in nodes:
+                assert node.location == positions[node.name]
+        elif case == "right_angle_branch_cycle":
+            assert len(tree.links) == 9, len(tree.links)
+            before = nodes["active"].location.copy()
+            selected = {node.name for node in nodes if node.select}
+            status = bpy.ops.node.rightangled_rightangle_connection()
+            assert status == {"FINISHED"}, status
+            assert nodes["active"].location == before
+            assert nodes.active == nodes["active"]
+            assert {node.name for node in nodes if node.select} == selected
         elif case == "right_angle_reroute_chain":
             selected = {node.name for node in nodes if node.select}
             assert selected == {
@@ -831,32 +939,22 @@ def run(case: str) -> dict:
             selected = {node.name for node in nodes if node.select}
             reroute = nodes["unselected_reroute"]
             original_y = reroute.location_absolute.y
+            selected_reroute = nodes["selected_reroute"]
+            original_selected_y = selected_reroute.location_absolute.y
             expected_y = addon.get_socket_location(
                 nodes["disconnected"].outputs[0]
             ).y
-            operator = addon.NODE_OT_rightangled_horizontalize_reroutes
-            original = operator.horizontalize_reroutes
-            postprocess_selections = []
-
-            def horizontalize(instance, context):
-                postprocess_selections.append(
-                    [node.name for node in context.selected_nodes]
-                )
-                assert {node.name for node in nodes if node.select} == selected
-                return original(instance, context)
-
-            with patch.object(
-                operator, "horizontalize_reroutes", horizontalize
-            ):
-                status = bpy.ops.node.rightangled_rightangle_connection()
+            status = bpy.ops.node.rightangled_rightangle_connection()
             assert status == {"FINISHED"}, status
-            assert postprocess_selections == [["disconnected"]]
             assert {node.name for node in nodes if node.select} == selected
             assert nodes.active == nodes["source"]
             assert not reroute.select
-            assert not math.isclose(original_y, reroute.location_absolute.y)
+            assert math.isclose(original_y, reroute.location_absolute.y)
+            assert not math.isclose(
+                original_selected_y, selected_reroute.location_absolute.y
+            )
             assert math.isclose(
-                reroute.location_absolute.y, expected_y, abs_tol=2.0
+                selected_reroute.location_absolute.y, expected_y, abs_tol=2.0
             )
         elif case == "right_angle_selection_stable":
             selected = {node.name for node in nodes if node.select}
@@ -883,6 +981,7 @@ def run(case: str) -> dict:
         }:
             selected = {node.name for node in nodes if node.select}
             active = nodes.active
+            positions = {node.name: node.location.copy() for node in nodes}
             if case == "right_angle_exception":
 
                 def fail_read(_):
@@ -897,10 +996,17 @@ def run(case: str) -> dict:
                 )
                 expected_error = "Injected socket location failure"
             else:
+                original = addon.operators.get_socket_location
+
+                def fail_postprocess(socket):
+                    if socket.node == nodes["disconnected"]:
+                        raise RuntimeError("Injected postprocess failure")
+                    return original(socket)
+
                 failure = patch.object(
-                    addon.NODE_OT_rightangled_horizontalize_reroutes,
-                    "horizontalize_reroutes",
-                    side_effect=RuntimeError("Injected postprocess failure"),
+                    addon.operators,
+                    "get_socket_location",
+                    side_effect=fail_postprocess,
                 )
                 expected_error = "Injected postprocess failure"
 
@@ -913,6 +1019,8 @@ def run(case: str) -> dict:
                     raise AssertionError("Expected the operator to fail")
             assert {node.name for node in nodes if node.select} == selected
             assert nodes.active == active
+            for node in nodes:
+                assert node.location == positions[node.name]
         elif case == "right_angle_undo":
             positions = {node.name: node.location.copy() for node in nodes}
             selected = {node.name for node in nodes if node.select}
@@ -1341,6 +1449,43 @@ def right_angle_alignment() -> dict:
         "reroute_y": reroute_y,
         "target_y": target_y,
     }
+
+
+def right_angle_branch_alignment() -> dict:
+    _, _, _, tree = get_context()
+    errors = []
+    for link in tree.links:
+        start_node = link.from_node
+        end_node = link.to_node
+        start_socket = link.from_socket
+        end_socket = link.to_socket
+        assert start_node is not None and end_node is not None
+        assert start_socket is not None and end_socket is not None
+        start = (
+            start_node.location_absolute
+            if start_node.bl_idname == "NodeReroute"
+            else addon.get_socket_location(start_socket)
+        )
+        end = (
+            end_node.location_absolute
+            if end_node.bl_idname == "NodeReroute"
+            else addon.get_socket_location(end_socket)
+        )
+        dx, dy = abs(start.x - end.x), abs(start.y - end.y)
+        reroutes = (
+            start_node.bl_idname == "NodeReroute"
+            and end_node.bl_idname == "NodeReroute"
+        )
+        if dy > 3.0 and (not reroutes or dx > 3.0):
+            errors.append((start_node.name, end_node.name, dx, dy))
+    return {"aligned": not errors, "errors": errors}
+
+
+def check_active_absolute(expected: tuple[float, float]) -> None:
+    _, _, _, tree = get_context()
+    active = tree.nodes.active
+    assert active is not None
+    assert (active.location_absolute - mathutils.Vector(expected)).length < 2.0
 
 
 def reroute_chain_alignment() -> dict:

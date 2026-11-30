@@ -37,6 +37,18 @@ so that their connecting lines form straight horizontal segments.
 However, if both ends of a connection are Reroute nodes,
 the result may instead become a vertical line.
 
+The active node stays fixed, and only selected nodes are moved. Connections
+between selected nodes in the active node's connected group are considered
+together, including branches and cycles. Multi-input connections are excluded
+with a warning. Other selected groups retain the existing Reroute
+horizontalization behavior, limited to selected Reroutes.
+
+If the connections cannot all be aligned without adding Reroutes, or the
+orientation search reaches its limit, the operation reports an error without
+moving nodes. The orientation search favors smaller total node movement.
+Blender can recalculate socket positions after movement, so small alignment
+differences may remain after redraw.
+
 ![Right-Angle Connection](images/Right-Angle_Connection_1920x1080.png)
 
 ### Curve to Lines

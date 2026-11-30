@@ -15,6 +15,11 @@ sys.path.insert(0, str(REPOSITORY_ROOT.parent))
 
 import right_angled as addon
 from right_angled.operators import replace_link_source
+from right_angled.right_angle_solver import (
+    AlignmentConflict,
+    AlignmentSearchLimit,
+    solve,
+)
 from right_angled.socket_location import _socket_offsets
 
 
@@ -359,65 +364,6 @@ class NodeTreeTests(unittest.TestCase):
                 operator.get_preferences.assert_not_called()
                 operator.separate_framenodes.assert_not_called()
 
-    def traversal_harness(self) -> tuple[Mock, list[str]]:
-        operator = addon.NODE_OT_rightangled_rightangle_connection
-        harness = Mock(spec=operator)
-        harness.listup_connected_nodes.side_effect = (
-            addon.ChangeNodePositionOperator.listup_connected_nodes
-        )
-        harness.set_node_position_socket_origin.return_value = (
-            mathutils.Vector((0.0, 0.0))
-        )
-        visited: list[str] = []
-
-        def traverse(context, node, *args, **kwargs):
-            visited.append(node.name)
-            return operator.rightangle_connection(
-                harness, context, node, *args, **kwargs
-            )
-
-        harness.rightangle_connection.side_effect = traverse
-        return harness, visited
-
-    def test_traversal_prioritizes_reroutes_and_handles_cycle(self) -> None:
-        source = self.node_tree.nodes.new("ShaderNodeMath")
-        source.name = "source"
-        reroute = self.node_tree.nodes.new("NodeReroute")
-        reroute.name = "reroute"
-        target = self.node_tree.nodes.new("ShaderNodeMath")
-        target.name = "target"
-        unselected = self.node_tree.nodes.new("ShaderNodeMath")
-        unselected.name = "unselected"
-        for node in self.node_tree.nodes:
-            node.select = node != unselected
-
-        self.node_tree.links.new(source.outputs[0], target.inputs[0])
-        self.node_tree.links.new(source.outputs[0], reroute.inputs[0])
-        self.node_tree.links.new(reroute.outputs[0], unselected.inputs[0])
-        self.node_tree.links.new(reroute.outputs[0], target.inputs[1])
-        self.node_tree.links.new(target.outputs[0], source.inputs[0])
-
-        harness, visited = self.traversal_harness()
-        selected = {node for node in self.node_tree.nodes if node.select}
-        harness.rightangle_connection(bpy.context, source, selected, set())
-        self.assertEqual(
-            {node for node in self.node_tree.nodes if node.select}, selected
-        )
-
-        moves = [
-            (call.args[0].name, call.args[2].name)
-            for call in harness.set_node_position_socket_origin.call_args_list
-        ]
-        self.assertEqual(visited, ["source", "reroute", "target"])
-        self.assertEqual(
-            moves,
-            [
-                ("reroute", "source"),
-                ("reroute", "unselected"),
-                ("target", "reroute"),
-            ],
-        )
-
     def test_multi_input_traverses_without_adjusting_connected_nodes(
         self,
     ) -> None:
@@ -435,15 +381,108 @@ class NodeTreeTests(unittest.TestCase):
         tree.links.new(first.outputs["Mesh"], join.inputs["Geometry"])
         tree.links.new(second.outputs["Mesh"], join.inputs["Geometry"])
 
-        harness, visited = self.traversal_harness()
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
         selected = {node for node in tree.nodes if node.select}
-        harness.rightangle_connection(bpy.context, first, selected, set())
+        offsets, skipped = operator.plan_alignment(
+            harness, tree, first, list(tree.nodes), selected
+        )
 
-        self.assertEqual(visited, ["first", "join", "second"])
+        self.assertTrue(skipped)
+        self.assertEqual(set(offsets), selected)
+        self.assertTrue(all(offset.length == 0 for offset in offsets.values()))
         self.assertEqual(
             {node for node in tree.nodes if node.select}, selected
         )
-        harness.set_node_position_socket_origin.assert_not_called()
+
+    def test_solver_finds_alternate_reroute_orientation(self) -> None:
+        edges = [
+            (0, 1, (0.0, 0.0), (0.0, 0.0), False),
+            (1, 2, (0.0, 0.0), (0.0, 0.0), True),
+            (2, 0, (0.0, 0.0), (0.0, 10.0), False),
+        ]
+        offsets = solve(3, 0, {1, 2}, edges)
+        self.assertEqual(offsets[0], (0.0, 0.0))
+        self.assertAlmostEqual(offsets[1][0], offsets[2][0])
+        self.assertAlmostEqual(offsets[1][1], 0.0)
+        self.assertAlmostEqual(offsets[2][1], 10.0)
+
+    def test_solver_rejects_conflicting_socket_heights(self) -> None:
+        edges = [
+            (0, 1, (0.0, 0.0), (0.0, 0.0), False),
+            (0, 1, (0.0, 0.0), (0.0, 10.0), False),
+        ]
+        with self.assertRaises(AlignmentConflict):
+            solve(2, 0, set(), edges)
+
+    def test_solver_prefers_the_smaller_total_movement(self) -> None:
+        edges = [(1, 2, (0.0, 0.0), (100.0, 10.0), True)]
+        offsets = solve(3, 0, {1, 2}, edges)
+        self.assertEqual(offsets[0], (0.0, 0.0))
+        self.assertEqual(offsets[1], (0.0, 5.0))
+        self.assertEqual(offsets[2], (0.0, -5.0))
+
+    def test_search_limit_is_not_reported_as_a_conflict(self) -> None:
+        edges = [(1, 2, (0.0, 0.0), (10.0, 10.0), True)]
+        with patch("right_angled.right_angle_solver.SEARCH_LIMIT", 1):
+            with self.assertRaises(AlignmentSearchLimit):
+                solve(3, 0, {1, 2}, edges)
+
+    def test_multi_input_reports_warning(self) -> None:
+        active = self.node_tree.nodes.new("ShaderNodeValue")
+        active.select = True
+        self.node_tree.nodes.active = active
+        context = Mock()
+        context.active_node = active
+        context.selected_nodes = [active]
+        operator_type = addon.NODE_OT_rightangled_rightangle_connection
+        operator = Mock(spec=operator_type)
+        operator.report = Mock()
+        operator.plan_alignment.return_value = ({}, True)
+        self.assertEqual(
+            operator_type.execute(operator, context), {"FINISHED"}
+        )
+        operator.report.assert_called_once_with(
+            {"WARNING"}, "Multi-input connections were not aligned"
+        )
+
+    def test_failed_movement_restores_earlier_movements(self) -> None:
+        class FakeNode:
+            def __init__(self, fail: bool) -> None:
+                self._location = mathutils.Vector((10.0, 20.0))
+                self.fail = fail
+
+            @property
+            def location(self) -> mathutils.Vector:
+                return self._location
+
+            @location.setter
+            def location(self, value: mathutils.Vector) -> None:
+                if self.fail:
+                    self.fail = False
+                    raise RuntimeError("Injected movement failure")
+                self._location = value
+
+        active = self.node_tree.nodes.new("ShaderNodeValue")
+        active.select = True
+        self.node_tree.nodes.active = active
+        context = Mock()
+        context.active_node = active
+        context.selected_nodes = [active]
+        first, second = FakeNode(False), FakeNode(True)
+        operator_type = addon.NODE_OT_rightangled_rightangle_connection
+        operator = Mock(spec=operator_type)
+        operator.plan_alignment.return_value = (
+            {
+                first: mathutils.Vector((0.0, 5.0)),
+                second: mathutils.Vector((0.0, 5.0)),
+            },
+            False,
+        )
+        with self.assertRaisesRegex(RuntimeError, "Injected movement failure"):
+            operator_type.execute(operator, context)
+        self.assertEqual(first.location, mathutils.Vector((10.0, 20.0)))
+        self.assertEqual(second.location, mathutils.Vector((10.0, 20.0)))
 
     def test_replace_link_source_preserves_multi_input_order(self) -> None:
         tree = bpy.data.node_groups.new("Multi-input Test", "GeometryNodeTree")

@@ -28,6 +28,7 @@ from .node_geometry import (
     get_socket_location,
 )
 from .preferences import get_addon_preferences
+from .right_angle_solver import AlignmentConflict, AlignmentSearchLimit, solve
 
 if TYPE_CHECKING:
     import bpy.stub_internal.rna_enums as rna_enums
@@ -212,13 +213,9 @@ class ChangeNodePositionOperator(BaseOperator):
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8
-# Recursively adjust the position of connected nodes to create
-# right-angled connections
+# Adjust connected nodes to create right-angled connections.
 class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
-    """
-    Recursively adjust the position of connected nodes to create
-    right-angled connections.
-    """
+    """Align selected connections relative to the active node."""
 
     bl_idname = "node.rightangled_rightangle_connection"
     bl_label = "Right-Angle Connection"
@@ -239,20 +236,35 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
 
         selected_list = list(selected_nodes)
         selected_set = set(selected_list)
-        visited: set[bpy.types.Node] = set()
         selection = [(node, node.select) for node in node_tree.nodes]
         original_active = node_tree.nodes.active
 
         try:
-            self.rightangle_connection(
-                context, active_node, selected_set, visited
-            )
+            try:
+                offsets, skipped_multi = self.plan_alignment(
+                    node_tree, active_node, selected_list, selected_set
+                )
+            except (AlignmentConflict, AlignmentSearchLimit) as exc:
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
 
-            # Previously, only unvisited nodes remained selected here.
-            remaining = [node for node in selected_list if node not in visited]
-            if remaining:
-                with context.temp_override(selected_nodes=remaining):
-                    bpy.ops.node.rightangled_horizontalize_reroutes()
+            original_positions = {
+                node: node.location.copy()
+                for node, offset in offsets.items()
+                if offset.length_squared > 0.0
+            }
+            try:
+                for node, position in original_positions.items():
+                    node.location = position + offsets[node]
+            except Exception:
+                for node, position in original_positions.items():
+                    node.location = position
+                raise
+            if skipped_multi:
+                self.report(
+                    {"WARNING"},
+                    "Multi-input connections were not aligned",
+                )
         finally:
             for node, was_selected in selection:
                 if node.select != was_selected:
@@ -262,96 +274,100 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
 
         return {"FINISHED"}
 
-    def rightangle_connection(
+    def plan_alignment(
         self,
-        context: bpy.types.Context,
-        this_node: bpy.types.Node,
+        node_tree: bpy.types.NodeTree,
+        active_node: bpy.types.Node,
+        selected_list: list[bpy.types.Node],
         selected_nodes: set[bpy.types.Node],
-        visited: set[bpy.types.Node],
-        origin_offset: mathutils.Vector = mathutils.Vector((0.0, 0.0)),
-    ) -> None:
-        """
-        Recursively adjust the position of connected nodes to create
-        right-angled connections.
-        """
-
-        if this_node not in selected_nodes or this_node in visited:
-            return
-
-        visited.add(this_node)
-
-        if (
-            this_node.bl_idname == "NodeReroute"
-            and round(origin_offset.y, NDIGITS) == 0.0
-        ):
-            is_aligned_vertical = False
-        else:
-            is_aligned_vertical = True
-
-        sockets = list(this_node.outputs) + list(this_node.inputs)
-        normal_connections = []
-        reroute_connections = []
-
-        connected_nodes = self.listup_connected_nodes(sockets)
-
-        for this_socket, that_node, that_socket in connected_nodes:
-            connected = (this_socket, that_node, that_socket)
-
-            if that_node.bl_idname == "NodeReroute":
-                reroute_connections.append(connected)
-            else:
-                normal_connections.append(connected)
-
-        # Reroutes must be processed before regular nodes.
-        connected_nodes = reroute_connections + normal_connections
-
-        for this_socket, that_node, that_socket in connected_nodes:
-            if that_socket.is_multi_input:
-                is_aligned_vertical = True
-
-            # If not is_aligned, this_node should be "NodeReroute".
-            # So, adjust the self position of this_node if that_node
-            # is not "NodeReroute".
+    ) -> tuple[dict[bpy.types.Node, mathutils.Vector], bool]:
+        """Calculate all movements without modifying the node tree."""
+        links = []
+        for link in node_tree.links:
+            first, second = link.from_node, link.to_node
+            source, target = link.from_socket, link.to_socket
             if (
-                not is_aligned_vertical
-                and that_node.bl_idname != "NodeReroute"
+                first is None
+                or second is None
+                or source is None
+                or target is None
             ):
-                self.set_node_position_socket_origin(
-                    this_node,
-                    this_socket,
-                    that_node,
-                    that_socket,
-                    origin_offset=mathutils.Vector((0.0, 0.0)),
-                )
-                is_aligned_vertical = True
+                raise RuntimeError("Node link has an incomplete endpoint")
+            if first in selected_nodes and second in selected_nodes:
+                links.append((first, second, source, target))
+        adjacency: dict[bpy.types.Node, list[bpy.types.Node]] = {
+            node: [] for node in selected_list
+        }
+        for first, second, _, _ in links:
+            adjacency[first].append(second)
+            adjacency[second].append(first)
+        visited = {active_node}
+        stack = [active_node]
+        while stack:
+            node = stack.pop()
+            for other in adjacency[node]:
+                if other not in visited:
+                    visited.add(other)
+                    stack.append(other)
 
-            if that_node not in selected_nodes or that_node in visited:
+        nodes = [node for node in selected_list if node in visited]
+        indices = {node: index for index, node in enumerate(nodes)}
+        reroutes = {
+            indices[node] for node in nodes if node.bl_idname == "NodeReroute"
+        }
+        edges = []
+        skipped_multi = False
+        for from_node, to_node, from_socket, to_socket in links:
+            if from_node not in visited:
                 continue
-
-            that_offset = mathutils.Vector((0.0, 0.0))
-
-            # If this socket is a multi-input socket, skip adjusting
-            # the position of that node
-            if (
-                not this_socket.is_multi_input
-                and not that_socket.is_multi_input
-            ):
-                that_offset = self.set_node_position_socket_origin(
-                    that_node,
-                    that_socket,
-                    this_node,
-                    this_socket,
-                    origin_offset=origin_offset,
-                )
-
-            self.rightangle_connection(
-                context,
-                that_node,
-                selected_nodes,
-                visited,
-                origin_offset=that_offset,
+            if from_socket.is_multi_input or to_socket.is_multi_input:
+                skipped_multi = True
+                continue
+            start = (
+                from_node.location_absolute
+                if from_node.bl_idname == "NodeReroute"
+                else get_socket_location(from_socket)
             )
-        return
+            end = (
+                to_node.location_absolute
+                if to_node.bl_idname == "NodeReroute"
+                else get_socket_location(to_socket)
+            )
+            first = indices[from_node]
+            second = indices[to_node]
+            edges.append(
+                (
+                    first,
+                    second,
+                    (start.x, start.y),
+                    (end.x, end.y),
+                    first in reroutes and second in reroutes,
+                )
+            )
+        movements = solve(len(nodes), indices[active_node], reroutes, edges)
+        offsets = {
+            node: mathutils.Vector(movement)
+            for node, movement in zip(nodes, movements, strict=True)
+        }
+
+        for node in selected_list:
+            if node in visited or node.bl_idname == "NodeReroute":
+                continue
+            sockets = list(node.outputs) + list(node.inputs)
+            for this_socket, other, _ in self.listup_connected_nodes(sockets):
+                if (
+                    other not in selected_nodes
+                    or other.bl_idname != "NodeReroute"
+                ):
+                    continue
+                if this_socket.is_multi_input:
+                    skipped_multi = True
+                    continue
+                y = get_socket_location(this_socket).y
+                offsets[other] = mathutils.Vector(
+                    (0.0, y - other.location_absolute.y)
+                )
+        return offsets, skipped_multi
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8

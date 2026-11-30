@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CASES = (
     "right_angle",
     "right_angle_reroute_chain",
+    "right_angle_frame",
+    "right_angle_branch_cycle",
+    "right_angle_conflict",
+    "right_angle_multi_input",
     "socket_location",
     "right_angle_remaining",
     "right_angle_selection_stable",

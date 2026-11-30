@@ -38,6 +38,7 @@ last_measurement: dict | None = None
 socket_initial: dict | None = None
 spacing_snapshot: dict | None = None
 modal_snapshot: dict | None = None
+active_absolute: tuple[float, float] | None = None
 
 
 def finish(status: str, error: str | None = None) -> None:
@@ -64,6 +65,7 @@ def step() -> float | None:
     global socket_initial
     global spacing_snapshot
     global modal_snapshot
+    global active_absolute
 
     try:
         if time.monotonic() > deadline:
@@ -149,7 +151,11 @@ def step() -> float | None:
                 )
                 deadline = time.monotonic() + 15
                 return 0.2
-            if case in {"right_angle", "right_angle_reroute_chain"}:
+            if case in {
+                "right_angle", "right_angle_reroute_chain",
+                "right_angle_branch_cycle", "right_angle_frame",
+            }:
+                active_absolute = result.get("active_absolute")
                 state["phase"] = "alignment"
                 deadline = time.monotonic() + 15
                 return 0.2
@@ -171,15 +177,19 @@ def step() -> float | None:
         elif state["phase"].startswith("modifier_"):
             pass
         elif state["phase"] == "alignment":
-            check = (
-                "reroute_chain_alignment"
-                if case == "right_angle_reroute_chain"
-                else "right_angle_alignment"
-            )
+            check = {
+                "right_angle": "right_angle_alignment",
+                "right_angle_frame": "right_angle_alignment",
+                "right_angle_reroute_chain": "reroute_chain_alignment",
+                "right_angle_branch_cycle": "right_angle_branch_alignment",
+            }[case]
             measurement = cases[check]()
             last_measurement = measurement
             if not measurement["aligned"]:
                 return 0.2
+            if case == "right_angle_frame":
+                assert active_absolute is not None
+                cases["check_active_absolute"](active_absolute)
         elif state["phase"] == "socket_movement":
             if socket_initial is None:
                 raise RuntimeError("Initial socket measurements are missing")
