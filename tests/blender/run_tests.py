@@ -384,15 +384,311 @@ class NodeTreeTests(unittest.TestCase):
         operator = addon.NODE_OT_rightangled_rightangle_connection
         harness = Mock(spec=operator)
         selected = {node for node in tree.nodes if node.select}
-        offsets, skipped = operator.plan_alignment(
+        offsets, skipped, omitted = operator.plan_alignment(
             harness, tree, first, list(tree.nodes), selected
         )
 
         self.assertTrue(skipped)
+        self.assertFalse(omitted)
         self.assertEqual(set(offsets), selected)
         self.assertTrue(all(offset.length == 0 for offset in offsets.values()))
         self.assertEqual(
             {node for node in tree.nodes if node.select}, selected
+        )
+
+    def test_selected_frame_moves_unselected_children_together(self) -> None:
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        frame = self.node_tree.nodes.new("NodeFrame")
+        child = self.node_tree.nodes.new("ShaderNodeMath")
+        child.parent = frame
+        self.node_tree.links.new(source.outputs[0], child.inputs[0])
+        selected = {source, frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+
+        def socket_location(socket):
+            y = 0.0 if socket.node == source else 20.0
+            return mathutils.Vector((0.0, y))
+
+        with patch(
+            "right_angled.operators.get_socket_location",
+            side_effect=socket_location,
+        ):
+            result = operator.plan_alignment(
+                harness, self.node_tree, source, [source, frame], selected
+            )
+        offsets, skipped = result[:2]
+        self.assertFalse(skipped)
+        self.assertNotIn(child, offsets)
+        self.assertEqual(offsets[frame], mathutils.Vector((0.0, -20.0)))
+
+    def test_active_child_fixes_outer_selected_frame(self) -> None:
+        outer = self.node_tree.nodes.new("NodeFrame")
+        inner = self.node_tree.nodes.new("NodeFrame")
+        inner.parent = outer
+        child = self.node_tree.nodes.new("ShaderNodeValue")
+        child.parent = inner
+        target = self.node_tree.nodes.new("ShaderNodeMath")
+        self.node_tree.links.new(child.outputs[0], target.inputs[0])
+        selected = {outer, inner, child, target}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+
+        def socket_location(socket):
+            y = 0.0 if socket.node == child else 20.0
+            return mathutils.Vector((0.0, y))
+
+        with patch(
+            "right_angled.operators.get_socket_location",
+            side_effect=socket_location,
+        ):
+            offsets, skipped, omitted = operator.plan_alignment(
+                harness, self.node_tree, child, list(selected), selected
+            )
+        self.assertFalse(skipped)
+        self.assertFalse(omitted)
+        self.assertEqual(offsets[outer], mathutils.Vector((0.0, 0.0)))
+        self.assertNotIn(inner, offsets)
+        self.assertNotIn(child, offsets)
+        self.assertEqual(offsets[target], mathutils.Vector((0.0, -20.0)))
+
+    def test_frame_conflict_prefers_nearest_connection(self) -> None:
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        frame = self.node_tree.nodes.new("NodeFrame")
+        child = self.node_tree.nodes.new("ShaderNodeMath")
+        child.parent = frame
+        self.node_tree.links.new(source.outputs[0], child.inputs[0])
+        self.node_tree.links.new(source.outputs[0], child.inputs[1])
+        selected = {source, frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+
+        def socket_location(socket):
+            if socket.node == source:
+                return mathutils.Vector((0.0, 0.0))
+            y = 100.0 if socket == child.inputs[0] else 10.0
+            return mathutils.Vector((0.0, y))
+
+        with patch(
+            "right_angled.operators.get_socket_location",
+            side_effect=socket_location,
+        ):
+            offsets, skipped, omitted = operator.plan_alignment(
+                harness, self.node_tree, source, [source, frame], selected
+            )
+        self.assertFalse(skipped)
+        self.assertEqual(len(omitted), 1)
+        self.assertEqual(offsets[frame], mathutils.Vector((0.0, -10.0)))
+
+    def test_frame_can_move_horizontally_for_reroute_link(self) -> None:
+        source = self.node_tree.nodes.new("NodeReroute")
+        source.location = (0, 0)
+        frame = self.node_tree.nodes.new("NodeFrame")
+        child = self.node_tree.nodes.new("NodeReroute")
+        child.parent = frame
+        child.location = (10, 100)
+        self.node_tree.links.new(source.outputs[0], child.inputs[0])
+        selected = {source, frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+        offsets, skipped, omitted = operator.plan_alignment(
+            harness, self.node_tree, source, [source, frame], selected
+        )
+        self.assertFalse(skipped)
+        self.assertFalse(omitted)
+        self.assertAlmostEqual(offsets[frame].x, -10.0)
+        self.assertAlmostEqual(offsets[frame].y, 0.0)
+
+    def test_unrelated_frame_does_not_enable_partial_alignment(self) -> None:
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        target = self.node_tree.nodes.new("ShaderNodeMath")
+        frame = self.node_tree.nodes.new("NodeFrame")
+        self.node_tree.links.new(source.outputs[0], target.inputs[0])
+        self.node_tree.links.new(source.outputs[0], target.inputs[1])
+        selected = {source, target, frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+
+        def socket_location(socket):
+            y = 10.0 if socket == target.inputs[1] else 0.0
+            return mathutils.Vector((0.0, y))
+
+        with patch(
+            "right_angled.operators.get_socket_location",
+            side_effect=socket_location,
+        ):
+            with self.assertRaises(AlignmentConflict):
+                operator.plan_alignment(
+                    harness, self.node_tree, source, list(selected), selected
+                )
+
+    def test_connections_between_selected_frames_align_groups(self) -> None:
+        first_frame = self.node_tree.nodes.new("NodeFrame")
+        second_frame = self.node_tree.nodes.new("NodeFrame")
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        source.parent = first_frame
+        target = self.node_tree.nodes.new("ShaderNodeMath")
+        target.parent = second_frame
+        self.node_tree.links.new(source.outputs[0], target.inputs[0])
+        selected = {first_frame, second_frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+
+        def socket_location(socket):
+            y = 0.0 if socket.node == source else 20.0
+            return mathutils.Vector((0.0, y))
+
+        with patch(
+            "right_angled.operators.get_socket_location",
+            side_effect=socket_location,
+        ):
+            offsets, skipped, omitted = operator.plan_alignment(
+                harness,
+                self.node_tree,
+                first_frame,
+                [first_frame, second_frame],
+                selected,
+            )
+        self.assertFalse(skipped)
+        self.assertFalse(omitted)
+        self.assertEqual(offsets[first_frame], mathutils.Vector((0.0, 0.0)))
+        self.assertEqual(offsets[second_frame], mathutils.Vector((0.0, -20.0)))
+        self.assertNotIn(source, offsets)
+        self.assertNotIn(target, offsets)
+
+    def test_grouped_multi_input_is_skipped(self) -> None:
+        tree = bpy.data.node_groups.new("Grouped Multi", "GeometryNodeTree")
+        assert tree is not None
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        source = tree.nodes.new("GeometryNodeMeshCube")
+        frame = tree.nodes.new("NodeFrame")
+        child = tree.nodes.new("GeometryNodeJoinGeometry")
+        child.parent = frame
+        tree.links.new(source.outputs["Mesh"], child.inputs["Geometry"])
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+        selected = {source, frame}
+        offsets, skipped, omitted = operator.plan_alignment(
+            harness, tree, source, [source, frame], selected
+        )
+        self.assertTrue(skipped)
+        self.assertFalse(omitted)
+        self.assertEqual(set(offsets), selected)
+        self.assertTrue(all(offset.length == 0 for offset in offsets.values()))
+
+    def test_disconnected_postprocess_does_not_move_grouped_reroute(
+        self,
+    ) -> None:
+        active = self.node_tree.nodes.new("ShaderNodeValue")
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        frame = self.node_tree.nodes.new("NodeFrame")
+        child = self.node_tree.nodes.new("NodeReroute")
+        child.parent = frame
+        self.node_tree.links.new(source.outputs[0], child.inputs[0])
+        selected = {active, source, frame}
+        operator = addon.NODE_OT_rightangled_rightangle_connection
+        harness = Mock(spec=operator)
+        harness.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+        offsets, skipped, omitted = operator.plan_alignment(
+            harness, self.node_tree, active, list(selected), selected
+        )
+        self.assertNotIn(child, offsets)
+        self.assertFalse(skipped)
+        self.assertFalse(omitted)
+
+    def test_partial_frame_alignment_warns_about_omitted_links(self) -> None:
+        active = self.node_tree.nodes.new("ShaderNodeValue")
+        active.select = True
+        self.node_tree.nodes.active = active
+        context = Mock()
+        context.active_node = active
+        context.selected_nodes = [active]
+        operator_type = addon.NODE_OT_rightangled_rightangle_connection
+        operator = Mock(spec=operator_type)
+        operator.report = Mock()
+        operator.plan_alignment.return_value = (
+            {}, False, ["source -> target"]
+        )
+        self.assertEqual(
+            operator_type.execute(operator, context), {"FINISHED"}
+        )
+        operator.report.assert_called_once_with(
+            {"WARNING"},
+            "Could not align 1 connection(s): source -> target",
+        )
+
+    def test_frame_search_limit_cancels_without_moving(self) -> None:
+        source = self.node_tree.nodes.new("ShaderNodeValue")
+        frame = self.node_tree.nodes.new("NodeFrame")
+        child = self.node_tree.nodes.new("ShaderNodeMath")
+        child.parent = frame
+        self.node_tree.links.new(source.outputs[0], child.inputs[0])
+        self.node_tree.links.new(source.outputs[0], child.inputs[1])
+        for node in self.node_tree.nodes:
+            node.select = node in {source, frame}
+        self.node_tree.nodes.active = source
+        positions = {
+            node: node.location.copy() for node in self.node_tree.nodes
+        }
+        context = Mock()
+        context.active_node = source
+        context.selected_nodes = [source, frame]
+        operator_type = addon.NODE_OT_rightangled_rightangle_connection
+        operator = Mock(spec=operator_type)
+        operator.report = Mock()
+        operator.listup_connected_nodes.side_effect = (
+            addon.ChangeNodePositionOperator.listup_connected_nodes
+        )
+        operator.plan_alignment.side_effect = lambda *args: (
+            operator_type.plan_alignment(operator, *args)
+        )
+
+        def socket_location(socket):
+            y = 10.0 if socket == child.inputs[1] else 0.0
+            return mathutils.Vector((0.0, y))
+
+        with (
+            patch("right_angled.right_angle_solver.SEARCH_LIMIT", 2),
+            patch(
+                "right_angled.operators.get_socket_location",
+                side_effect=socket_location,
+            ),
+        ):
+            self.assertEqual(
+                operator_type.execute(operator, context), {"CANCELLED"}
+            )
+        operator.report.assert_called_once_with(
+            {"ERROR"}, "Right-angle search limit reached"
+        )
+        for node, position in positions.items():
+            self.assertEqual(node.location, position)
+        self.assertEqual(self.node_tree.nodes.active, source)
+        self.assertEqual(
+            {node for node in self.node_tree.nodes if node.select},
+            {source, frame},
         )
 
     def test_solver_finds_alternate_reroute_orientation(self) -> None:
@@ -438,7 +734,7 @@ class NodeTreeTests(unittest.TestCase):
         operator_type = addon.NODE_OT_rightangled_rightangle_connection
         operator = Mock(spec=operator_type)
         operator.report = Mock()
-        operator.plan_alignment.return_value = ({}, True)
+        operator.plan_alignment.return_value = ({}, True, [])
         self.assertEqual(
             operator_type.execute(operator, context), {"FINISHED"}
         )
@@ -478,6 +774,7 @@ class NodeTreeTests(unittest.TestCase):
                 second: mathutils.Vector((0.0, 5.0)),
             },
             False,
+            [],
         )
         with self.assertRaisesRegex(RuntimeError, "Injected movement failure"):
             operator_type.execute(operator, context)

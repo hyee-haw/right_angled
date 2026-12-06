@@ -32,6 +32,19 @@ class AlignmentSearchLimit(RuntimeError):
     """The orientation search did not finish within its limit."""
 
 
+class SearchBudget:
+    """Share a search limit across related constraint searches."""
+
+    def __init__(self) -> None:
+        self.deadline = time.monotonic() + SEARCH_TIMEOUT
+        self.examined = 0
+
+    def consume(self) -> None:
+        self.examined += 1
+        if self.examined > SEARCH_LIMIT or time.monotonic() > self.deadline:
+            raise AlignmentSearchLimit("Right-angle search limit reached")
+
+
 def _solve_axis(
     count: int, constraints: list[Constraint], fixed: set[int]
 ) -> tuple[list[float], float] | None:
@@ -80,7 +93,13 @@ def _solve_axis(
 
 
 def solve(
-    count: int, active: int, reroutes: set[int], edges: list[Edge]
+    count: int,
+    active: int,
+    reroutes: set[int],
+    edges: list[Edge],
+    *,
+    frames: set[int] | None = None,
+    budget: SearchBudget | None = None,
 ) -> list[tuple[float, float]]:
     """Find a minimum squared displacement for all constrained edges."""
     horizontal: list[Constraint] = []
@@ -95,21 +114,27 @@ def solve(
         else:
             horizontal.append(y)
 
-    fixed_x = set(range(count)) - reroutes
-    fixed_x.add(active)
+    if frames is None:
+        frames = set()
+    if budget is None:
+        budget = SearchBudget()
     fixed_y = {active}
     stack: list[tuple[int, list[Constraint], list[Constraint]]] = [
         (0, [], horizontal)
     ]
     best: list[tuple[float, float]] | None = None
     best_cost = math.inf
-    examined = 0
-    deadline = time.monotonic() + SEARCH_TIMEOUT
     while stack:
-        examined += 1
-        if examined > SEARCH_LIMIT or time.monotonic() > deadline:
-            raise AlignmentSearchLimit("Right-angle search limit reached")
+        budget.consume()
         index, x_constraints, y_constraints = stack.pop()
+        moving_frames = {
+            node
+            for first, second, _ in x_constraints
+            for node in (first, second)
+            if node in frames
+        }
+        fixed_x = set(range(count)) - reroutes - moving_frames
+        fixed_x.add(active)
         x_solution = _solve_axis(count, x_constraints, fixed_x)
         y_solution = _solve_axis(count, y_constraints, fixed_y)
         if x_solution is None or y_solution is None:

@@ -39,6 +39,7 @@ socket_initial: dict | None = None
 spacing_snapshot: dict | None = None
 modal_snapshot: dict | None = None
 active_absolute: tuple[float, float] | None = None
+frame_snapshot: dict | None = None
 
 
 def finish(status: str, error: str | None = None) -> None:
@@ -66,6 +67,7 @@ def step() -> float | None:
     global spacing_snapshot
     global modal_snapshot
     global active_absolute
+    global frame_snapshot
 
     try:
         if time.monotonic() > deadline:
@@ -159,6 +161,14 @@ def step() -> float | None:
                 state["phase"] = "alignment"
                 deadline = time.monotonic() + 15
                 return 0.2
+            if (
+                case.startswith("right_angle_group")
+                and case != "right_angle_group_undo"
+            ):
+                frame_snapshot = result["frame_snapshot"]
+                state["phase"] = "frame_group"
+                deadline = time.monotonic() + 15
+                return 0.2
             if case == "socket_location":
                 socket_initial = result["initial"]
                 state["phase"] = "socket_movement"
@@ -194,6 +204,13 @@ def step() -> float | None:
             if socket_initial is None:
                 raise RuntimeError("Initial socket measurements are missing")
             measurement = cases["socket_movement"](socket_initial)
+            last_measurement = measurement
+            if not measurement["aligned"]:
+                return 0.2
+        elif state["phase"] == "frame_group":
+            if frame_snapshot is None:
+                raise RuntimeError("Frame group snapshot is missing")
+            measurement = cases["check_frame_group"](case, frame_snapshot)
             last_measurement = measurement
             if not measurement["aligned"]:
                 return 0.2

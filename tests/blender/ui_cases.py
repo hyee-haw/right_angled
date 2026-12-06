@@ -131,6 +131,58 @@ def setup(case: str) -> dict:
             source.location = (-300, 100 - 200 * index)
             tree.links.new(source.outputs[0], target.inputs[0])
         active = target
+    elif case in {
+        "right_angle_group", "right_angle_group_active",
+        "right_angle_group_active_frame", "right_angle_group_partial",
+        "right_angle_group_inner", "right_angle_group_pair",
+        "right_angle_group_reroute",
+        "right_angle_group_undo",
+    }:
+        is_reroute = case == "right_angle_group_reroute"
+        source = tree.nodes.new(
+            "NodeReroute" if is_reroute else "ShaderNodeValue"
+        )
+        source.name = "source"
+        source.location = (50, 100) if is_reroute else (-300, 100)
+        frame = tree.nodes.new("NodeFrame")
+        frame.name = "frame"
+        frame.location = (100, -100)
+        inner = tree.nodes.new("NodeFrame")
+        inner.name = "inner"
+        inner.parent = frame
+        inner.location = (20, -40)
+        inside = tree.nodes.new(
+            "NodeReroute" if is_reroute else "ShaderNodeMath"
+        )
+        inside.name = "inside"
+        inside.parent = inner
+        inside.location = (30, -200)
+        buddy = tree.nodes.new("ShaderNodeValue")
+        buddy.name = "buddy"
+        buddy.parent = frame
+        buddy.location = (-100, -100)
+        unselected = tree.nodes.new("ShaderNodeMath")
+        unselected.name = "unselected"
+        unselected.location = (600, -400)
+        tree.links.new(source.outputs[0], inside.inputs[0])
+        tree.links.new(inside.outputs[0], unselected.inputs[0])
+        if case == "right_angle_group_partial":
+            tree.links.new(source.outputs[0], inside.inputs[1])
+        elif not is_reroute:
+            tree.links.new(buddy.outputs[0], inside.inputs[1])
+        if case == "right_angle_group_pair":
+            source_frame = tree.nodes.new("NodeFrame")
+            source_frame.name = "source_frame"
+            source_frame.location = (-400, 200)
+            source.parent = source_frame
+            source.location = (100, -100)
+            active = source_frame
+        elif case == "right_angle_group_active":
+            active = inside
+        elif case == "right_angle_group_active_frame":
+            active = frame
+        else:
+            active = source
     elif case == "right_angle_conflict":
         source = tree.nodes.new("ShaderNodeValue")
         source.name = "source"
@@ -337,6 +389,15 @@ def setup(case: str) -> dict:
 
     for node in tree.nodes:
         node.select = node.name not in {"unselected", "unselected_reroute"}
+    if case == "right_angle_frame":
+        tree.nodes["frame"].select = False
+    if case.startswith("right_angle_group"):
+        tree.nodes["buddy"].select = False
+        tree.nodes["inside"].select = case == "right_angle_group_active"
+        if case == "right_angle_group_inner":
+            tree.nodes["frame"].select = False
+        if case == "right_angle_group_pair":
+            tree.nodes["source"].select = False
     tree.nodes.active = active
 
     region = next(region for region in area.regions if region.type == "WINDOW")
@@ -867,8 +928,6 @@ def run(case: str) -> dict:
             assert selected_nodes is not None
             selected = {node.name for node in selected_nodes}
             expected = {"source", "reroute", "target"}
-            if case == "right_angle_frame":
-                expected.add("frame")
             assert selected == expected, selected
             initial_active = nodes["source"].location_absolute.copy()
             before = nodes["target"].location.copy()
@@ -882,6 +941,31 @@ def run(case: str) -> dict:
             assert nodes["target"].location != before
             assert nodes["unselected"].location == unselected_before
             result["active_absolute"] = (initial_active.x, initial_active.y)
+        elif case == "right_angle_group_undo":
+            positions = {node.name: node.location.copy() for node in nodes}
+            selected = {node.name for node in nodes if node.select}
+            assert nodes.active is not None
+            active_name = nodes.active.name
+            assert bpy.ops.ed.undo_push(message="Before group alignment") == {
+                "FINISHED"
+            }
+            assert bpy.ops.node.rightangled_rightangle_connection() == {
+                "FINISHED"
+            }
+            assert bpy.ops.ed.undo_push(message="After group alignment") == {
+                "FINISHED"
+            }
+            assert bpy.ops.ed.undo() == {"FINISHED"}
+            restored_tree = bpy.data.materials[MATERIAL_NAME].node_tree
+            assert restored_tree is not None
+            restored = restored_tree.nodes
+            assert {node.name for node in restored if node.select} == selected
+            assert restored.active is not None
+            assert restored.active.name == active_name
+            for name, position in positions.items():
+                assert (restored[name].location - position).length < 0.01
+        elif case.startswith("right_angle_group"):
+            result["frame_snapshot"] = run_frame_group(case, tree)
         elif case == "right_angle_multi_input":
             positions = {node.name: node.location.copy() for node in nodes}
             status = bpy.ops.node.rightangled_rightangle_connection()
@@ -1432,6 +1516,93 @@ def socket_movement(initial: dict) -> dict:
             and math.isclose(delta[1], expected[1], abs_tol=2.0)
         )
     return {"aligned": aligned, "geometry": current, "movements": movements}
+
+
+def run_frame_group(case: str, tree: bpy.types.NodeTree) -> dict:
+    nodes = tree.nodes
+    active = nodes.active
+    assert active is not None
+    selected = {node.name for node in nodes if node.select}
+    positions = {
+        node.name: (node.location_absolute.x, node.location_absolute.y)
+        for node in nodes
+    }
+    source = nodes["source"]
+    inside = nodes["inside"]
+    input_index = 0
+    if case == "right_angle_group_partial":
+        source_y = addon.get_socket_location(source.outputs[0]).y
+        input_index = min(
+            (0, 1),
+            key=lambda index: abs(
+                source_y - addon.get_socket_location(inside.inputs[index]).y
+            ),
+        )
+    links = {link.as_pointer() for link in tree.links}
+    status = bpy.ops.node.rightangled_rightangle_connection()
+    assert status == {"FINISHED"}, status
+    assert nodes.active == active
+    assert {node.name for node in nodes if node.select} == selected
+    assert {link.as_pointer() for link in tree.links} == links
+    return {
+        "positions": positions,
+        "selected": selected,
+        "active": active.name,
+        "input_index": input_index,
+    }
+
+
+def check_frame_group(case: str, snapshot: dict) -> dict:
+    _, _, _, tree = get_context()
+    nodes = tree.nodes
+    before = snapshot["positions"]
+    errors = []
+
+    def movement(name: str) -> mathutils.Vector:
+        return nodes[name].location_absolute - mathutils.Vector(before[name])
+
+    if {node.name for node in nodes if node.select} != snapshot["selected"]:
+        errors.append("selection changed")
+    if nodes.active is None or nodes.active.name != snapshot["active"]:
+        errors.append("active node changed")
+    if movement(snapshot["active"]).length > 2.0:
+        errors.append("active node moved")
+    if movement("unselected").length > 2.0:
+        errors.append("unselected external node moved")
+    inside_move = movement("inside")
+    buddy_move = movement("buddy")
+    if case == "right_angle_group_inner":
+        if buddy_move.length > 2.0:
+            errors.append("unselected sibling moved")
+    elif (inside_move - buddy_move).length > 2.0:
+        errors.append("frame children moved by different amounts")
+    if case in {"right_angle_group_active", "right_angle_group_active_frame"}:
+        if inside_move.length > 2.0:
+            errors.append("active frame moved")
+    elif inside_move.length < 2.0:
+        errors.append("selected frame did not move")
+
+    source = nodes["source"]
+    inside = nodes["inside"]
+    if case == "right_angle_group_reroute":
+        if abs(source.location_absolute.x - inside.location_absolute.x) > 2.0:
+            errors.append(
+                f"reroute positions: {tuple(source.location_absolute[:])}, "
+                f"{tuple(inside.location_absolute[:])}"
+            )
+        if abs(inside_move.x) < 2.0 or abs(inside_move.y) > 2.0:
+            errors.append(f"frame movement: {tuple(inside_move[:])}")
+    else:
+        source_y = addon.get_socket_location(source.outputs[0]).y
+        index = snapshot["input_index"]
+        inside_y = addon.get_socket_location(inside.inputs[index]).y
+        if abs(source_y - inside_y) > 3.0:
+            errors.append("selected connection is not horizontal")
+        if case == "right_angle_group_partial":
+            other_y = addon.get_socket_location(inside.inputs[1 - index]).y
+            if abs(source_y - other_y) <= 3.0:
+                errors.append("conflicting connection unexpectedly aligned")
+    return {"aligned": not errors, "errors": errors}
 
 
 def right_angle_alignment() -> dict:

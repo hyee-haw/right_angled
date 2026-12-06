@@ -28,7 +28,13 @@ from .node_geometry import (
     get_socket_location,
 )
 from .preferences import get_addon_preferences
-from .right_angle_solver import AlignmentConflict, AlignmentSearchLimit, solve
+from .right_angle_solver import (
+    AlignmentConflict,
+    AlignmentSearchLimit,
+    Edge,
+    SearchBudget,
+    solve,
+)
 
 if TYPE_CHECKING:
     import bpy.stub_internal.rna_enums as rna_enums
@@ -241,7 +247,7 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
 
         try:
             try:
-                offsets, skipped_multi = self.plan_alignment(
+                offsets, skipped_multi, omitted = self.plan_alignment(
                     node_tree, active_node, selected_list, selected_set
                 )
             except (AlignmentConflict, AlignmentSearchLimit) as exc:
@@ -265,6 +271,14 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
                     {"WARNING"},
                     "Multi-input connections were not aligned",
                 )
+            if omitted:
+                details = ", ".join(omitted[:3])
+                if len(omitted) > 3:
+                    details += f" and {len(omitted) - 3} more"
+                self.report(
+                    {"WARNING"},
+                    f"Could not align {len(omitted)} connection(s): {details}",
+                )
         finally:
             for node, was_selected in selection:
                 if node.select != was_selected:
@@ -280,8 +294,23 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
         active_node: bpy.types.Node,
         selected_list: list[bpy.types.Node],
         selected_nodes: set[bpy.types.Node],
-    ) -> tuple[dict[bpy.types.Node, mathutils.Vector], bool]:
+    ) -> tuple[dict[bpy.types.Node, mathutils.Vector], bool, list[str]]:
         """Calculate all movements without modifying the node tree."""
+        owners: dict[bpy.types.Node, bpy.types.Node] = {}
+        for node in node_tree.nodes:
+            owner = node if node in selected_nodes else None
+            parent = node.parent
+            while parent is not None:
+                if (
+                    parent in selected_nodes
+                    and parent.bl_idname == "NodeFrame"
+                ):
+                    owner = parent
+                parent = parent.parent
+            if owner is not None:
+                owners[node] = owner
+
+        units = list(dict.fromkeys(owners[node] for node in selected_list))
         links = []
         for link in node_tree.links:
             first, second = link.from_node, link.to_node
@@ -293,16 +322,25 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
                 or target is None
             ):
                 raise RuntimeError("Node link has an incomplete endpoint")
-            if first in selected_nodes and second in selected_nodes:
-                links.append((first, second, source, target))
+            first_owner = owners.get(first)
+            second_owner = owners.get(second)
+            if (
+                first_owner is not None
+                and second_owner is not None
+                and first_owner != second_owner
+            ):
+                links.append(
+                    (first, second, source, target, first_owner, second_owner)
+                )
         adjacency: dict[bpy.types.Node, list[bpy.types.Node]] = {
-            node: [] for node in selected_list
+            node: [] for node in units
         }
-        for first, second, _, _ in links:
+        for _, _, _, _, first, second in links:
             adjacency[first].append(second)
             adjacency[second].append(first)
-        visited = {active_node}
-        stack = [active_node]
+        active_unit = owners[active_node]
+        visited = {active_unit}
+        stack = [active_unit]
         while stack:
             node = stack.pop()
             for other in adjacency[node]:
@@ -310,15 +348,26 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
                     visited.add(other)
                     stack.append(other)
 
-        nodes = [node for node in selected_list if node in visited]
+        nodes = [node for node in units if node in visited]
         indices = {node: index for index, node in enumerate(nodes)}
         reroutes = {
             indices[node] for node in nodes if node.bl_idname == "NodeReroute"
         }
-        edges = []
+        frames = {
+            indices[node] for node in nodes if node.bl_idname == "NodeFrame"
+        }
+        edges: list[Edge] = []
+        descriptions = []
         skipped_multi = False
-        for from_node, to_node, from_socket, to_socket in links:
-            if from_node not in visited:
+        for (
+            from_node,
+            to_node,
+            from_socket,
+            to_socket,
+            from_owner,
+            to_owner,
+        ) in links:
+            if from_owner not in visited:
                 continue
             if from_socket.is_multi_input or to_socket.is_multi_input:
                 skipped_multi = True
@@ -333,41 +382,88 @@ class NODE_OT_rightangled_rightangle_connection(ChangeNodePositionOperator):
                 if to_node.bl_idname == "NodeReroute"
                 else get_socket_location(to_socket)
             )
-            first = indices[from_node]
-            second = indices[to_node]
+            first = indices[from_owner]
+            second = indices[to_owner]
             edges.append(
                 (
                     first,
                     second,
                     (start.x, start.y),
                     (end.x, end.y),
-                    first in reroutes and second in reroutes,
+                    from_node.bl_idname == "NodeReroute"
+                    and to_node.bl_idname == "NodeReroute",
                 )
             )
-        movements = solve(len(nodes), indices[active_node], reroutes, edges)
+            descriptions.append(
+                f"{from_node.name}.{from_socket.name} -> "
+                f"{to_node.name}.{to_socket.name}"
+            )
+
+        budget = SearchBudget()
+        try:
+            movements = solve(
+                len(nodes), indices[active_unit], reroutes, edges,
+                frames=frames, budget=budget,
+            )
+            omitted: list[str] = []
+        except AlignmentConflict:
+            if not frames:
+                raise
+            accepted: list[Edge] = []
+            omitted = []
+            movements = [(0.0, 0.0)] * len(nodes)
+
+            def initial_gap(index: int) -> float:
+                _, _, start, end, both_reroutes = edges[index]
+                dx = abs(start[0] - end[0])
+                dy = abs(start[1] - end[1])
+                return min(dx, dy) if both_reroutes else dy
+
+            for index in sorted(range(len(edges)), key=initial_gap):
+                candidate = [*accepted, edges[index]]
+                try:
+                    movements = solve(
+                        len(nodes), indices[active_unit], reroutes, candidate,
+                        frames=frames, budget=budget,
+                    )
+                except AlignmentConflict:
+                    omitted.append(descriptions[index])
+                else:
+                    accepted = candidate
+
         offsets = {
             node: mathutils.Vector(movement)
             for node, movement in zip(nodes, movements, strict=True)
         }
 
-        for node in selected_list:
-            if node in visited or node.bl_idname == "NodeReroute":
+        for unit in units:
+            if unit in visited or unit.bl_idname == "NodeReroute":
                 continue
-            sockets = list(node.outputs) + list(node.inputs)
-            for this_socket, other, _ in self.listup_connected_nodes(sockets):
-                if (
-                    other not in selected_nodes
-                    or other.bl_idname != "NodeReroute"
+            members = (
+                [node for node in node_tree.nodes if owners.get(node) == unit]
+                if unit.bl_idname == "NodeFrame"
+                else [unit]
+            )
+            for node in members:
+                if node.bl_idname in {"NodeFrame", "NodeReroute"}:
+                    continue
+                sockets = list(node.outputs) + list(node.inputs)
+                for this_socket, other, _ in self.listup_connected_nodes(
+                    sockets
                 ):
-                    continue
-                if this_socket.is_multi_input:
-                    skipped_multi = True
-                    continue
-                y = get_socket_location(this_socket).y
-                offsets[other] = mathutils.Vector(
-                    (0.0, y - other.location_absolute.y)
-                )
-        return offsets, skipped_multi
+                    if (
+                        owners.get(other) != other
+                        or other.bl_idname != "NodeReroute"
+                    ):
+                        continue
+                    if this_socket.is_multi_input:
+                        skipped_multi = True
+                        continue
+                    y = get_socket_location(this_socket).y
+                    offsets[other] = mathutils.Vector(
+                        (0.0, y - other.location_absolute.y)
+                    )
+        return offsets, skipped_multi, omitted
 
 
 # noqa: E501 ------2---------3---------4---------5---------6---------7-]------]8

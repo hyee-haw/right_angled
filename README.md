@@ -37,14 +37,26 @@ so that their connecting lines form straight horizontal segments.
 However, if both ends of a connection are Reroute nodes,
 the result may instead become a vertical line.
 
-The active node stays fixed, and only selected nodes are moved. Connections
-between selected nodes in the active node's connected group are considered
-together, including branches and cycles. Multi-input connections are excluded
-with a warning. Other selected groups retain the existing Reroute
-horizontalization behavior, limited to selected Reroutes.
+The active node stays fixed. A selected Frame and all its descendants move as
+one group, even when its children are not selected. If the active node is
+inside a selected Frame, the whole Frame stays fixed. When selected Frames are
+nested, the outermost selected Frame is the group. Connections within a group
+are left unchanged, and connections to unselected external nodes are ignored.
 
-If the connections cannot all be aligned without adding Reroutes, or the
-orientation search reaches its limit, the operation reports an error without
+Connections between selected nodes and groups in the active node's connected
+group are considered together, including branches and cycles. A selected Frame
+can also move horizontally to align a Reroute inside it with an external
+Reroute. Multi-input connections are excluded with a warning. Other selected
+groups retain the existing Reroute horizontalization behavior, limited to
+selected Reroutes outside selected Frames.
+
+If a group containing a selected Frame cannot align every connection, the
+operation prioritizes connections with the smallest initial alignment gap and
+warns about the others. The gap is the vertical difference, or the smaller
+horizontal or vertical difference for two Reroutes. Without a selected Frame
+in the active group, a
+conflict cancels the operation without moving nodes, as before. If the
+orientation search reaches its limit, the operation also cancels without
 moving nodes. The orientation search favors smaller total node movement.
 Blender can recalculate socket positions after movement, so small alignment
 differences may remain after redraw.

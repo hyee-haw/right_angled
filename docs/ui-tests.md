@@ -36,7 +36,9 @@ window while it runs.
 
 The cases check right-angle connections through linked reroutes, a branching
 cycle, conflicting constraints, multi-input connections, and nodes in a
-frame. They check selection after injected failures and postprocessing of
+frame. Selected-frame cases check nested groups, unselected children,
+active nodes and Frames, partial alignment, horizontal Reroute alignment,
+and Undo. They check selection after injected failures and postprocessing of
 unvisited nodes without moving unselected reroutes. They also check alignment
 of a selected frame and child, horizontal and
 vertical spacing, uniform node width, and error reporting without node changes
