@@ -19,7 +19,7 @@ wheels = [
 
 [[package]]
 name = "right-angled"
-version = "1.2.0"
+version = "1.2.1"
 source = { virtual = "." }
 dependencies = [
     { name = "fake-bpy-module" },

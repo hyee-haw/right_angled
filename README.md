@@ -32,10 +32,14 @@ addressed.
 
 ### Right-Angle Connection
 
+![Right-Angle Connection](images/Right-Angle_Connection_1920x1080.png)
+
 Adjusts the positions of selected nodes relative to the active node
 so that their connecting lines form straight horizontal segments.
 However, if both ends of a connection are Reroute nodes,
 the result may instead become a vertical line.
+
+(Changed the behavior since 1.2.0)
 
 The active node stays fixed. A selected Frame and all its descendants move as
 one group, even when its children are not selected. If the active node is
@@ -50,20 +54,20 @@ Reroute. Multi-input connections are excluded with a warning. Other selected
 groups retain the existing Reroute horizontalization behavior, limited to
 selected Reroutes outside selected Frames.
 
-If a group containing a selected Frame cannot align every connection, the
-operation prioritizes connections with the smallest initial alignment gap and
-warns about the others. The gap is the vertical difference, or the smaller
-horizontal or vertical difference for two Reroutes. Without a selected Frame
-in the active group, a
-conflict cancels the operation without moving nodes, as before. If the
-orientation search reaches its limit, the operation also cancels without
-moving nodes. The orientation search favors smaller total node movement.
 Blender can recalculate socket positions after movement, so small alignment
 differences may remain after redraw.
 
-![Right-Angle Connection](images/Right-Angle_Connection_1920x1080.png)
+### Horizontalize Reroutes
+
+(Added in 1.0.6)
+
+Straightens Reroute nodes connected to regular nodes so they align horizontally.
+
+![Horizontalize_Reroutes](images/Horizontalize_Reroutes_1920x1080.png)
 
 ### Curve to Lines
+
+(Added in 1.1.7)
 
 Hold Shift+Ctrl+Alt and drag with the right mouse button across node links.
 Alternatively, enable **Curve to Lines** in the Right-Angled sidebar and then
@@ -86,12 +90,7 @@ or Blender versions. Multi-input connection order and link mute states are
 preserved. Cyclic selected Reroute chains are reported and not converted.
 Non-normalized multi-input link orders also prevent conversion.
 
-### Horizontalize Reroutes
-
-Added in 1.0.6.
-Straightens Reroute nodes connected to regular nodes so they align horizontally.
-
-![Horizontalize_Reroutes](images/Horizontalize_Reroutes_1920x1080.png)
+![Curve to Lines](images/Curve_to_Lines_1920x1080.png)
 
 ### Set Uniform Node Width
 

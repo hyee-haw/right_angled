@@ -374,9 +374,12 @@ class NODE_OT_rightangled_watch_modifiers(bpy.types.Operator):
             else None
         )
         held = False
-        if event.type == "WINDOW_DEACTIVATE":
+        # Keys unknown to Blender (e.g. the fake Shift Windows sends
+        # around Delete when NumLock is on) have an empty type.
+        event_type = event.type
+        if event_type == "WINDOW_DEACTIVATE":
             self.focused = False
-        elif not event.type.startswith("TIMER"):
+        elif event_type and not event_type.startswith("TIMER"):
             self.focused = True
         if keymap is not None and self.focused:
             for item in keymap.keymap_items:
