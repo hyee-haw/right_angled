@@ -18,6 +18,13 @@ such as electrical schematic design engineers.
 
 ![Sample_Node](images/Sample_Node_1920x1080.png)
 
+## What's New Since 1.0.5
+
+- Improved node movement and alignment for more intuitive results.
+- Added Curve to Lines to turn curved connections into right-angled lines.
+- Selected Frames and their contents can now be handled as groups, making
+  node layouts easier to organize.
+
 ## Requirements
 
 Blender 4.4 or newer.
@@ -46,6 +53,8 @@ one group, even when its children are not selected. If the active node is
 inside a selected Frame, the whole Frame stays fixed. When selected Frames are
 nested, the outermost selected Frame is the group. Connections within a group
 are left unchanged, and connections to unselected external nodes are ignored.
+
+![Frame as Group](images/Frame_as_Group_1920x1080.png)
 
 Connections between selected nodes and groups in the active node's connected
 group are considered together, including branches and cycles. A selected Frame

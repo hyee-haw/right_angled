@@ -73,6 +73,7 @@ paths_exclude_pattern = [
   ".github/",
   ".venv/",
   ".vscode/",
+  ".ruff_cache/",
   "/docs/",
   "/tests/",
   "/tools/",
